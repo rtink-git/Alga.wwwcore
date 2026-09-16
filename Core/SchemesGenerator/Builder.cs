@@ -12,87 +12,155 @@ sealed class Builder
 
     public Res Do(Req req)
     {
-        var prefix = req.DirectoryPath.Contains("/") ? "/" : "\\";
+        var scope = req.ScopeSegment?.Trim('/').Trim('\\') ?? "";
 
-        // 1. Get a collection of paths to all scheme.json (page scheme) files found in the wwwroot folder. 
+        // Физически сканируем только текущий scope.
+        var scanPath = string.IsNullOrEmpty(scope)
+            ? req.DirectoryPath
+            : Path.Combine(req.DirectoryPath, scope);
 
-        var files = Directory.GetFiles(req.DirectoryPath, schemeName, SearchOption.AllDirectories);
+        if (!Directory.Exists(scanPath))
+            throw new DirectoryNotFoundException(
+                $"Scope directory not found: {scanPath}");
 
-        // 2. Create a frozen collection of pages with schemes
+        var files = Directory.GetFiles(
+            scanPath,
+            schemeName,
+            SearchOption.AllDirectories);
 
         var pages = new Dictionary<string, PageModel>();
 
-        foreach (var i in files)
+        foreach (var file in files)
         {
-            var schemeJsonM = ReadSchemeJson(i);
+            var scheme = ReadSchemeJson(file) ?? new PageModel();
 
-            if (schemeJsonM == null) schemeJsonM = new PageModel();
+            var pageDirectory = Path.GetDirectoryName(file)!;
 
-            // Specifies the path to the directory within wwwroot containing the page schema JSON file (scheme.json)
+            var scriptFullPath = Path.Combine(
+                pageDirectory,
+                scriptName);
 
-            var filePath = i.Substring(req.DirectoryPath.Length, i.Length - req.DirectoryPath.Length - schemeName.Length - 1);
+            if (!File.Exists(scriptFullPath))
+                continue;
 
-            // Get full path to page script
+            var styleFullPath = Path.Combine(
+                pageDirectory,
+                styleName);
 
-            var scriptFullPath = $"{req.DirectoryPath}{filePath}{prefix}{scriptName}";
-            if (File.Exists(scriptFullPath)) schemeJsonM.script = ReplacePrefix(scriptFullPath.Substring(req.DirectoryPath.Length));
-            else continue;
+            var relativeToWwwroot = Path.GetRelativePath(
+                req.DirectoryPath,
+                pageDirectory);
 
-            // Get full path to page style
+            var key = "/" + relativeToWwwroot
+                .Replace('\\', '/')
+                .Trim('/');
 
-            var styleFullPath = $"{req.DirectoryPath}{filePath}{prefix}{styleName}";
+            scheme.script = $"{key}/script.js";
+
             if (File.Exists(styleFullPath))
-                schemeJsonM.style = ReplacePrefix(styleFullPath.Substring(req.DirectoryPath.Length));
+                scheme.style = $"{key}/style.css";
 
-            var key = filePath.Replace("\\", "/");
-
-            schemeJsonM.script = $"{key}/script.js";
-
-            // Add scheme in memory collection
-
-            pages.TryAdd(key, schemeJsonM);
+            pages.TryAdd(key, scheme);
         }
-
-        // 3. Creates a pages modules schemes collection
 
         var pageModules = new Dictionary<string, HashSet<string>>();
 
-        foreach (var i in pages)
-            if (i.Value.modules?.Count > 0)
-                foreach (var j in i.Value.modules)
+        foreach (var page in pages.Values)
+        {
+            if (page.modules?.Count <= 0)
+                continue;
+
+            foreach (var module in page.modules)
+            {
+                var moduleKey = module
+                    .Replace('\\', '/')
+                    .Trim();
+
+                if (!moduleKey.StartsWith('/'))
+                    moduleKey = "/" + moduleKey;
+
+                /*
+                 * moduleKey — это URL/key из scheme.json.
+                 *
+                 * Например:
+                 *
+                 * /SavvaShopCom/Modules/Base
+                 *
+                 * Но физически мы уже находимся в:
+                 *
+                 * /app/wwwroot/SavvaShopCom
+                 *
+                 * Поэтому для физического пути нужно убрать:
+                 *
+                 * /SavvaShopCom
+                 *
+                 * и получить:
+                 *
+                 * /app/wwwroot/SavvaShopCom/Modules/Base
+                 */
+
+                var scopePrefix = string.IsNullOrEmpty(scope)
+                    ? ""
+                    : $"/{scope}";
+
+                var relativeModulePath = moduleKey;
+
+                if (!string.IsNullOrEmpty(scope) &&
+                    relativeModulePath.StartsWith(
+                        scopePrefix + "/",
+                        StringComparison.OrdinalIgnoreCase))
                 {
-                    if (pageModules.ContainsKey(j)) continue;
-
-                    var hs = new HashSet<string>();
-
-                    var modulePath = j.Replace("\\", prefix);
-
-                    // Get full path to module scriipt
-
-                    var scriptModuleFullPath = $"{req.DirectoryPath}{modulePath}{prefix}{scriptName}";
-                    if (File.Exists(scriptModuleFullPath))
-                        hs.Add(ReplacePrefix(scriptModuleFullPath.Substring(req.DirectoryPath.Length)));
-
-                    // Get full path to module style
-
-                    var styleModuleFullPath = $"{req.DirectoryPath}{modulePath}{prefix}{styleName}";
-                    if (File.Exists(styleModuleFullPath))
-                        hs.Add(ReplacePrefix(styleModuleFullPath.Substring(req.DirectoryPath.Length)));
-
-                    // Add module in the collection
-
-                    if (hs.Count > 0) pageModules.Add(j, hs);
+                    relativeModulePath =
+                        relativeModulePath[scopePrefix.Length..];
                 }
+
+                relativeModulePath =
+                    relativeModulePath.TrimStart('/');
+
+                var moduleFullPath = Path.Combine(
+                    scanPath,
+                    relativeModulePath);
+
+                if (pageModules.ContainsKey(moduleKey))
+                    continue;
+
+                var scriptModuleFullPath = Path.Combine(
+                    moduleFullPath,
+                    scriptName);
+
+                var styleModuleFullPath = Path.Combine(
+                    moduleFullPath,
+                    styleName);
+
+                var hasScript = File.Exists(scriptModuleFullPath);
+                var hasStyle = File.Exists(styleModuleFullPath);
+
+                var filesForModule = new HashSet<string>();
+
+                if (hasScript)
+                    filesForModule.Add(
+                        $"{moduleKey}/script.js");
+
+                if (hasStyle)
+                    filesForModule.Add(
+                        $"{moduleKey}/style.css");
+
+                if (filesForModule.Count > 0)
+                    pageModules.Add(
+                        moduleKey,
+                        filesForModule);
+            }
+        }
 
         return new Res(pages, pageModules);
     }
 
-    // Method for reading the schema from a JSON file.
     PageModel? ReadSchemeJson(string filePath)
     {
         using var fs = File.OpenRead(filePath);
-        return JsonSerializer.Deserialize<PageModel>(fs, PageModelJsonContext.Default.PageModel);
-    }
 
-    string ReplacePrefix(string path, string prefix = "/") => path.Replace("\\", "/");
+        return JsonSerializer.Deserialize(
+            fs,
+            PageModelJsonContext.Default.PageModel);
+    }
 }

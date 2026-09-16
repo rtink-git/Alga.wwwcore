@@ -32,4 +32,5 @@ public class Req
     public bool UseMessagePack { get; set; }
 
     public bool UseTelegram { get; set; }
+    public string? ScopeSegment { get; init; }
 }

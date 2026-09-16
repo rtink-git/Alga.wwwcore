@@ -52,14 +52,25 @@ public class Builder
                 w.WriteElementString("g", "title", Ns, item.Title);
                 w.WriteElementString("g", "link", Ns, item.Link);
 
-                if (!string.IsNullOrWhiteSpace(item.Description))
-                    w.WriteElementString("g", "description", Ns, item.Description);
+                if (!string.IsNullOrWhiteSpace(item.ItemGroupId)) w.WriteElementString("g", "item_group_id", Ns, item.ItemGroupId);
+
+                if (!string.IsNullOrWhiteSpace(item.Description)) w.WriteElementString("g", "description", Ns, item.Description);
+
+                // if (item.ImageLinks?.Count > 0)
+                //     foreach (var j in item.ImageLinks)
+                //         if (!string.IsNullOrWhiteSpace(j))
+                //             w.WriteElementString("g", "image_link", Ns, j);
+
+                //         if (!string.IsNullOrWhiteSpace(j))
+                //             w.WriteElementString("g", "image_link", Ns, j);
 
                 if (!string.IsNullOrWhiteSpace(item.ImageLink))
                     w.WriteElementString("g", "image_link", Ns, item.ImageLink);
 
-                if (!string.IsNullOrWhiteSpace(item.AdditionalImageLink))
-                    w.WriteElementString("g", "additional_image_link", Ns, item.AdditionalImageLink);
+                if (item.AdditionalImageLinks?.Count > 0)
+                    foreach (var j in item.AdditionalImageLinks)
+                        if (!string.IsNullOrWhiteSpace(j))
+                            w.WriteElementString("g", "additional_image_link", Ns, j);
 
                 // форматируем цену без лишних аллокаций
                 var price = item.Price.ToString("F2", CultureInfo.InvariantCulture) + " " + item.Currency;
@@ -75,6 +86,11 @@ public class Builder
                 if (!string.IsNullOrWhiteSpace(item.ProductType)) w.WriteElementString("g", "product_type", Ns, item.ProductType);
                 if (!string.IsNullOrWhiteSpace(item.GoogleProductCategory)) w.WriteElementString("g", "google_product_category", Ns, item.GoogleProductCategory);
 
+                if (!string.IsNullOrWhiteSpace(item.Color)) w.WriteElementString("g", "color", Ns, item.Color);
+                if (!string.IsNullOrWhiteSpace(item.Size)) w.WriteElementString("g", "size", Ns, item.Size);
+                if (!string.IsNullOrWhiteSpace(item.SizeSystem)) w.WriteElementString("g", "size_system", Ns, item.SizeSystem);
+                if (!string.IsNullOrWhiteSpace(item.Material)) w.WriteElementString("g", "material", Ns, item.Material);
+                
                 if (item.CustomAttributes != null)
                 {
                     foreach (var kv in item.CustomAttributes)

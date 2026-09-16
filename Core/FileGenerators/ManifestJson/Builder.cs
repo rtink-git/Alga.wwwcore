@@ -13,7 +13,7 @@ internal sealed class Builder
         foreach (var file in filesToDelete)
             File.Delete(file);
 
-        string filePath = Path.Combine(req.DirectoryPath, $"manifest.{req.Version}.json");
+        string filePath = Path.Combine(req.DirectoryPath, $"manifest.json");
 
         var manifest = new ManifestModel
         {

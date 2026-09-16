@@ -105,7 +105,8 @@ public class SchemaOrgJsonBuilder : JsonBuilder
         string? copyrightHolder = null,
         string? urlSearch = null,
         string? inpSearch = null,
-        string? placceholderSearch = null
+        string? placeholderSearch = null,
+        string? publisherId = null
     )
     {
         WithBaseGroup("WebSite", url, "#website", name);
@@ -116,7 +117,9 @@ public class SchemaOrgJsonBuilder : JsonBuilder
         if (!string.IsNullOrWhiteSpace(isPartOf)) AddNested("isPartOf", isp => { isp.WithId(isPartOf); });
         WithCopyrightYear(copyrightYear);
         WithCopyrightHolder(copyrightHolder);
-        if (urlSearch != null && inpSearch != null) AddArray("potentialAction", new SchemaOrgJsonBuilder().WithSearchAction($"{urlSearch}", placceholderSearch, true, inpSearch).BuildJsonObject());
+        if (urlSearch != null && inpSearch != null) AddArray("potentialAction", new SchemaOrgJsonBuilder().WithSearchAction($"{urlSearch}", placeholderSearch, true, inpSearch).BuildJsonObject());
+        if (!string.IsNullOrWhiteSpace(publisherId)) {
+        AddNested("publisher", pub => { pub.WithId(publisherId); }); }
 
         return this;
     }

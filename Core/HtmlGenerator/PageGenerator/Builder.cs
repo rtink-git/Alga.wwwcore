@@ -10,8 +10,8 @@ class Builder
 
     public void WriteTo(PipeWriter writer, Req req)
     {
-        WriteString("<!DOCTYPE html><html><head>");
-        WriteString(req.BaseMetaSb.ToString());
+        WriteString("<!DOCTYPE html><html lang=" + req.SeoMetaReq.SeoPageOptions.Lang + "><head>");
+        WriteString(req.BaseMetaSb.ToString()); 
         if (req.SeoMetaReq != null) new SeoMetaGenerator.Builder().Write(req.SeoMetaReq, writer);
 
         if (req.IsDebug && req.PagesModules != null && req.PageScheme.modules != null)
@@ -35,13 +35,15 @@ class Builder
 
         WriteString("</head><body></body></html>");
 
+        
+
         // Create CSS <link> tag with preload hack.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void WriteLink(string url)
         {
             WriteString("<link rel=\"stylesheet\" href=\"");
             WriteString(url);
-            WriteString("\" as=\"style\" />");
+            WriteString("\" />");
         }
 
         // Create <script> tag with defer

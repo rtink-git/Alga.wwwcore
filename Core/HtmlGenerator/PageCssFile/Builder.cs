@@ -9,62 +9,115 @@ public class Builder
 
     public void Create(Req req)
     {
-        string _minType = $".{req.Version}.min";
+        var minType = $".{req.Version}.min";
 
-        var prefix = req.DirectoryPath.Contains("/") ? "/" : "\\";
+        var stylesToBundle = new List<string>();
 
-        var stylesToBundle = new List<string>();  // page style + page components scripts - colleection
+        var pagePath = Path.Combine(
+            req.DirectoryPath,
+            req.Key.TrimStart('/').Replace(
+                '/',
+                Path.DirectorySeparatorChar));
 
-        // Filling collections
+        if (!Directory.Exists(pagePath)) return;
 
-        if (req.PageModel.modules?.Count > 0)
-            foreach (var j in req.PageModel.modules)
-                if (req.PageModules.TryGetValue(j, out var filesVal))
-                    foreach (var fl in filesVal)
-                    {
-                        var scriptModuleFullPath = ReplacePrefix($"{req.DirectoryPath}{fl}", prefix);
-                        if (File.Exists(scriptModuleFullPath))
-                            if (scriptModuleFullPath.EndsWith(_cssType)) stylesToBundle.Add(scriptModuleFullPath);
-                    }
-
-        var path = ReplacePrefix($"{req.DirectoryPath}{req.Key}", prefix) + prefix;
-
-        // проверяем все .min файлы и удаляем их
-
-        foreach (var file in Directory.GetFiles(path))
+        foreach (var moduleKey in req.PageModel.modules ?? [])
         {
-            var name = new FileInfo(file).Name;
-            if (name.Contains(".min.css"))
+            var normalizedModuleKey = moduleKey.Replace('\\', '/');
+
+            if (!normalizedModuleKey.StartsWith('/'))
+                normalizedModuleKey = "/" + normalizedModuleKey;
+
+            Console.WriteLine(
+                $"[PCF] Module: {normalizedModuleKey}");
+
+            if (!req.PageModules.TryGetValue(
+                    normalizedModuleKey,
+                    out var files))
+            {
+                Console.WriteLine("[PCF] Contains: False");
+                continue;
+            }
+
+            Console.WriteLine("[PCF] Contains: True");
+
+            foreach (var file in files)
+            {
+                if (!file.EndsWith(
+                        _cssType,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var fullPath = Path.Combine(
+                    req.DirectoryPath,
+                    file.TrimStart('/')
+                        .Replace('/', Path.DirectorySeparatorChar));
+
+                Console.WriteLine($"[PCF] File: {file}");
+                Console.WriteLine($"[PCF] Full: {fullPath}");
+                Console.WriteLine(
+                    $"[PCF] Exists: {File.Exists(fullPath)}");
+
+                if (File.Exists(fullPath))
+                    stylesToBundle.Add(fullPath);
+            }
+        }
+
+        foreach (var file in Directory.GetFiles(pagePath))
+        {
+            if (Path.GetFileName(file)
+                .Contains(".min.css",
+                    StringComparison.OrdinalIgnoreCase))
+            {
                 File.Delete(file);
+            }
         }
 
-        // --
+        var pageStyle = Path.Combine(
+            pagePath,
+            "style.css");
 
-        if (req.PageModel.style != null) stylesToBundle.Add($"{path}style.css");
-
-        // Bundle page styles in one style -> Minify + Compress
-
-        if (stylesToBundle.Count > 0)
+        if (req.PageModel.style != null &&
+            File.Exists(pageStyle))
         {
-            var bundledCss = BundleFiles(stylesToBundle);
-            var cssMinify = Uglify.Css(bundledCss);
-            var csssp = $"style{_minType}{_cssType}";
-            var cssMinPath = $"{path}{csssp}";
-            File.WriteAllText(cssMinPath, cssMinify.Code);
-            req.PageModel.style = $"{req.Key}/{csssp}";
+            stylesToBundle.Add(pageStyle);
         }
+
+        Console.WriteLine(
+            $"[PCF] Bundle files: {stylesToBundle.Count}");
+
+        foreach (var file in stylesToBundle)
+            Console.WriteLine($"[PCF] Bundle: {file}");
+
+        if (stylesToBundle.Count == 0)
+            return;
+
+        var bundledCss = BundleFiles(stylesToBundle);
+        var cssMinify = Uglify.Css(bundledCss);
+
+        var cssName = $"style{minType}{_cssType}";
+
+        var cssMinPath = Path.Combine(
+            pagePath,
+            cssName);
+
+        File.WriteAllText(
+            cssMinPath,
+            cssMinify.Code);
+
+        req.PageModel.style = $"{req.Key}/{cssName}";
+
+        Console.WriteLine(
+            $"[PCF] Created: {cssMinPath}");
     }
 
-    string ReplacePrefix(string path, string prefix = "/") => path.Replace("\\", "/");
-
-    string BundleFiles(List<string> list)
+    static string BundleFiles(List<string> files)
     {
         var sb = new StringBuilder();
 
-        foreach (var file in list)
+        foreach (var file in files)
         {
-            var fileContent = File.ReadAllText(file);
-            sb.AppendLine(fileContent);
+            sb.AppendLine(File.ReadAllText(file));
             sb.AppendLine();
         }
 

@@ -4,11 +4,13 @@ sealed class Builder
 {
   public void Do(Req req)
   {
-    var filesToDelete = Directory.GetFiles(req.DirectoryPath, "*.js", SearchOption.TopDirectoryOnly).Where(f => Path.GetFileName(f).Contains("app"));
+    var filesToDelete = Directory.GetFiles(req.DirectoryPath, "*.js", SearchOption.TopDirectoryOnly)
+        .Where(f => Path.GetFileName(f).Contains("app"));
     foreach (var file in filesToDelete)
       File.Delete(file);
 
-    var url = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", $"app.{req.Version}.js");
+    var url = Path.Combine(req.DirectoryPath, "app.js"); // было: Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "app.js")
+
 
     string jsCode = $@"
 // Function to check if the app is running inside Telegram Mini App
@@ -220,7 +222,7 @@ const registerServiceWorker = async () => {{
   }}
 
   try {{
-    const registration = await navigator.serviceWorker.register('/serviceworker.{req.Version}.js');
+    const registration = await navigator.serviceWorker.register('/serviceworker.js');
     console.log('Service Worker зарегистрирован:', registration);
     registration.update().catch(() => {{}});
   }} catch (error) {{ console.error('Ошибка регистрации Service Worker:', error); }}
@@ -229,6 +231,8 @@ const registerServiceWorker = async () => {{
 if (document.readyState === 'complete') {{ registerServiceWorker(); }} else {{ window.addEventListener('load', registerServiceWorker); }}
 ";
 
-    File.WriteAllText(url, jsCode);
+    var tmp = url + ".tmp";
+    File.WriteAllText(tmp, jsCode);
+    File.Move(tmp, url, overwrite: true);
   }
 }

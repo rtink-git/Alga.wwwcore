@@ -2,6 +2,8 @@ namespace Alga.wwwcore;
 
 public sealed class ClientSettings
 {
+    public string? WwwrootScope { get; set; }
+    
     // The base URL of the application depending on the build mode.
     // Example: "https://localhost:1234" (for dev) or "https://example.com" (for prod).
     public string BaseUrl { get; set; } = null!; // required

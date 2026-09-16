@@ -9,6 +9,7 @@ public class Builder
     private readonly string _shopName;
     private readonly string _shopCompany;
     private readonly string _shopUrl;
+    private readonly string _currency;
 
     private static readonly XmlWriterSettings XmlSettings = new()
     {
@@ -17,11 +18,12 @@ public class Builder
         Async = false // Асинхронность отключена
     };
 
-    public Builder(string shopName, string shopCompany, string shopUrl)
+    public Builder(string shopName, string shopCompany, string shopUrl, string currency)
     {
         _shopName = shopName ?? throw new ArgumentNullException(nameof(shopName));
         _shopCompany = shopCompany ?? throw new ArgumentNullException(nameof(shopCompany));
         _shopUrl = shopUrl ?? throw new ArgumentNullException(nameof(shopUrl));
+        _currency = currency ?? throw new ArgumentNullException(nameof(currency));
     }
 
     public MemoryStream GenerateXmlStream(Req req)
@@ -54,7 +56,7 @@ public class Builder
         else
         {
             w.WriteStartElement("currency");
-            w.WriteAttributeString("id", "RUB");
+            w.WriteAttributeString("id", _currency);
             w.WriteAttributeString("rate", "1");
             w.WriteEndElement();
         }
@@ -68,8 +70,8 @@ public class Builder
             {
                 w.WriteStartElement("category");
                 w.WriteAttributeString("id", c.Id.ToString());
-                if (c.ParentId.HasValue)
-                    w.WriteAttributeString("parentId", c.ParentId.Value.ToString());
+                if (!string.IsNullOrEmpty(c.ParentId))
+                    w.WriteAttributeString("parentId", c.ParentId);
                 w.WriteString(c.Name);
                 w.WriteEndElement();
             }
@@ -77,71 +79,75 @@ public class Builder
         }
 
         // Offers (обязательная часть, всегда будет)
-        w.WriteStartElement("offers");
-        foreach (var o in req.Offers)
-        {
-            w.WriteStartElement("offer");
-            w.WriteAttributeString("id", o.Id.ToString());
-            w.WriteAttributeString("available", o.Available ? "true" : "false");
-
-            w.WriteElementString("url", o.Url);
-            w.WriteElementString("price", o.Price.ToString("0.##", CultureInfo.InvariantCulture));
-            w.WriteElementString("currencyId", o.CurrencyId);
-            w.WriteElementString("name", o.Name);
-
-            if (!string.IsNullOrEmpty(o.Description))
-                w.WriteElementString("description", o.Description);
-
-            if (!string.IsNullOrEmpty(o.Picture))
-                w.WriteElementString("picture", o.Picture);
-
-            if (o.AdditionalPictures != null)
-                foreach (var pic in o.AdditionalPictures)
-                    w.WriteElementString("picture", pic);
-
-            // Добавляем новые поля
-            if (!string.IsNullOrEmpty(o.Vendor))
-                w.WriteElementString("vendor", o.Vendor);
-
-            if (!string.IsNullOrEmpty(o.VendorCode))
-                w.WriteElementString("vendorCode", o.VendorCode);
-
-            if (!string.IsNullOrEmpty(o.Barcode))
-                w.WriteElementString("barcode", o.Barcode);
-
-            if (o.WarrantyMonths.HasValue)
-                w.WriteElementString("warranty", $"{o.WarrantyMonths} месяцев");
-
-            if (o.Weight.HasValue)
-                w.WriteElementString("weight", o.Weight.Value.ToString("0.##", CultureInfo.InvariantCulture));
-
-            if (o.Dimensions.HasValue)
-                w.WriteElementString("dimensions", $"{o.Dimensions.Value.Length}x{o.Dimensions.Value.Width}x{o.Dimensions.Value.Height}");
-
-            if (o.Delivery.HasValue)
-                w.WriteElementString("delivery", o.Delivery.Value ? "true" : "false");
-
-            if (o.Pickup.HasValue)
-                w.WriteElementString("pickup", o.Pickup.Value ? "true" : "false");
-
-            if (o.Store.HasValue)
-                w.WriteElementString("store", o.Store.Value ? "true" : "false");
-
-            // Custom params (если есть)
-            if (o.Params != null && o.Params.Any())
+        if(req?.Offers?.Count() > 0) {
+            w.WriteStartElement("offers");
+            foreach (var o in req.Offers)
             {
-                foreach (var param in o.Params)
-                {
-                    w.WriteStartElement("param");
-                    w.WriteAttributeString("name", param.Key);
-                    w.WriteString(param.Value);
-                    w.WriteEndElement();
-                }
-            }
+                w.WriteStartElement("offer");
+                w.WriteAttributeString("id", o.Id.ToString());
+                w.WriteAttributeString("available", o.Available ? "true" : "false");
 
-            w.WriteEndElement(); // </offer>
+                w.WriteElementString("url", o.Url);
+                w.WriteElementString("price", o.Price.ToString("0.##", CultureInfo.InvariantCulture));
+                // if (o.CategoryId != Guid.Empty)
+                w.WriteElementString("categoryId", o.CategoryId.ToString());
+                w.WriteElementString("currencyId", o.CurrencyId);
+                w.WriteElementString("name", o.Name);
+
+                if (!string.IsNullOrEmpty(o.Description))
+                    w.WriteElementString("description", o.Description);
+
+                if (!string.IsNullOrEmpty(o.Picture))
+                    w.WriteElementString("picture", o.Picture);
+
+                if (o.AdditionalPictures != null)
+                    foreach (var pic in o.AdditionalPictures)
+                        w.WriteElementString("picture", pic);
+
+                // Добавляем новые поля
+                if (!string.IsNullOrEmpty(o.Vendor))
+                    w.WriteElementString("vendor", o.Vendor);
+
+                if (!string.IsNullOrEmpty(o.VendorCode))
+                    w.WriteElementString("vendorCode", o.VendorCode);
+
+                if (!string.IsNullOrEmpty(o.Barcode))
+                    w.WriteElementString("barcode", o.Barcode);
+
+                if (o.WarrantyMonths.HasValue)
+                    w.WriteElementString("warranty", $"{o.WarrantyMonths} месяцев");
+
+                if (o.Weight.HasValue)
+                    w.WriteElementString("weight", o.Weight.Value.ToString("0.##", CultureInfo.InvariantCulture));
+
+                if (o.Dimensions.HasValue)
+                    w.WriteElementString("dimensions", $"{o.Dimensions.Value.Length}x{o.Dimensions.Value.Width}x{o.Dimensions.Value.Height}");
+
+                if (o.Delivery.HasValue)
+                    w.WriteElementString("delivery", o.Delivery.Value ? "true" : "false");
+
+                if (o.Pickup.HasValue)
+                    w.WriteElementString("pickup", o.Pickup.Value ? "true" : "false");
+
+                if (o.Store.HasValue)
+                    w.WriteElementString("store", o.Store.Value ? "true" : "false");
+
+                // Custom params (если есть)
+                if (o.Params != null && o.Params.Any())
+                {
+                    foreach (var param in o.Params)
+                    {
+                        w.WriteStartElement("param");
+                        w.WriteAttributeString("name", param.Key);
+                        w.WriteString(param.Value);
+                        w.WriteEndElement();
+                    }
+                }
+
+                w.WriteEndElement(); // </offer>
+            }
+            w.WriteEndElement(); // </offers>
         }
-        w.WriteEndElement(); // </offers>
 
         w.WriteEndElement(); // </shop>
         w.WriteEndElement(); // </yml_catalog>

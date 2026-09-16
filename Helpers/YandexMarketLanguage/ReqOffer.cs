@@ -3,7 +3,7 @@ namespace Alga.wwwcore.Helpers.YandexMarketLanguage;
 public sealed class ReqOffer
 {
     /// <summary>Unique offer ID</summary>
-    public required Guid Id { get; init; }
+    public required string Id { get; init; } // Guid / long / ...
 
     /// <summary>Offer availability</summary>
     public bool Available { get; init; } = true;
@@ -18,7 +18,7 @@ public sealed class ReqOffer
     public string CurrencyId { get; init; } = "RUB";
 
     /// <summary>Category ID</summary>
-    public required Guid? CategoryId { get; init; }
+    public required string? CategoryId { get; init; } // Guid / long / ...
 
     /// <summary>Product name</summary>
     public required string Name { get; init; }
@@ -30,7 +30,7 @@ public sealed class ReqOffer
     public string? Picture { get; init; }
 
     /// <summary>Additional images</summary>
-    public List<string>? AdditionalPictures { get; init; }
+    public IReadOnlyList<string>? AdditionalPictures { get; init; }
 
     // -------------------
     // VERY IMPORTANT FOR MARKET

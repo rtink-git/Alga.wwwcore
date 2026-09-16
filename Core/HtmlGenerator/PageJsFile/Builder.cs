@@ -10,58 +10,91 @@ public class Builder
 
     public void Create(Req req)
     {
-        var scriptsToBundle = new List<string>(); // page script + page components scripts - collection
+        var scriptsToBundle = new List<string>();
+        var minType = $".{req.Version}.min";
 
-        string _minType = $".{req.Version}.min";
-        var prefix = req.DirectoryPath.Contains("/") ? "/" : "\\";
+        var prefix = Path.DirectorySeparatorChar.ToString();
 
-        if (req.PageModel.modules?.Count > 0)
-            foreach (var j in req.PageModel.modules)
-                if (req.PageModules.TryGetValue(j, out var filesVal))
-                    foreach (var fl in filesVal)
-                    {
-                        var scriptModuleFullPath = ReplacePrefix($"{req.DirectoryPath}{fl}", prefix);
-                        if (File.Exists(scriptModuleFullPath))
-                            if (scriptModuleFullPath.EndsWith(_jsType)) scriptsToBundle.Add(scriptModuleFullPath);
-                    }
+        var pagePath = Path.Combine(
+            req.DirectoryPath,
+            req.Key.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
 
-        var path = ReplacePrefix($"{req.DirectoryPath}{req.Key}", prefix) + prefix;
+        if (!Directory.Exists(pagePath)) return;
 
-        // проверяем все .min файлы и удаляем их
-
-        foreach (var file in Directory.GetFiles(path))
+        foreach (var moduleKey in req.PageModel.modules ?? [])
         {
-            var name = new FileInfo(file).Name;
-            if (name.Contains(".min.js"))
-                File.Delete(file);
+            var normalizedModuleKey = moduleKey.Replace('\\', '/');
+
+            if (!normalizedModuleKey.StartsWith('/'))
+                normalizedModuleKey = "/" + normalizedModuleKey;
+
+            if (!req.PageModules.TryGetValue(
+                    normalizedModuleKey,
+                    out var files))
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                if (!file.EndsWith(
+                        _jsType,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var fullPath = Path.Combine(
+                    req.DirectoryPath,
+                    file.TrimStart('/')
+                        .Replace('/', Path.DirectorySeparatorChar));
+
+                if (File.Exists(fullPath))
+                    scriptsToBundle.Add(fullPath);
+            }
         }
 
-        // --
+        foreach (var file in Directory.GetFiles(pagePath))
+        {
+            if (Path.GetFileName(file)
+                .Contains(".min.js", StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(file);
+            }
+        }
 
-        scriptsToBundle.Add($"{path}script.js");
+        var pageScript = Path.Combine(
+            pagePath,
+            "script.js");
 
+        if (File.Exists(pageScript))
+            scriptsToBundle.Add(pageScript);
 
-        // Bundle page scripts in one script -> Minify + Compress
+        if (scriptsToBundle.Count == 0) return;
 
         var bundledJs = BundleFiles(scriptsToBundle);
-        var jsMinify = Uglify.Js(bundledJs, _minifySettings);
-        var jssp = $"script{_minType}{_jsType}";
-        var jsMinPath = $"{path}{jssp}";
-        File.WriteAllText(jsMinPath, jsMinify.Code);
+        var jsMinify = Uglify.Js(
+            bundledJs,
+            _minifySettings);
+
+        var jssp = $"script{minType}{_jsType}";
+
+        var jsMinPath = Path.Combine(
+            pagePath,
+            jssp);
+
+        File.WriteAllText(
+            jsMinPath,
+            jsMinify.Code);
 
         req.PageModel.script = $"{req.Key}/{jssp}";
     }
 
-    string ReplacePrefix(string path, string prefix = "/") => path.Replace("\\", "/");
-
-    string BundleFiles(List<string> list)
+    static string BundleFiles(List<string> files)
     {
         var sb = new StringBuilder();
 
-        foreach (var file in list)
+        foreach (var file in files)
         {
-            var fileContent = File.ReadAllText(file);
-            sb.AppendLine(fileContent);
+            sb.AppendLine(File.ReadAllText(file));
             sb.AppendLine();
         }
 

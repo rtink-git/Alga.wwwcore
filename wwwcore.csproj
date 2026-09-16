@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
 
     <PackageId>Alga.wwwcore</PackageId>
-    <Version>5.0.11</Version>
+    <Version>6.0.16</Version>
     <Author>rtink.git@gmail.com</Author>
     <Product>wwwcore</Product>
     <PackageReadmeFile>README.md</PackageReadmeFile>
