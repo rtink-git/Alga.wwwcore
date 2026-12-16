@@ -23,7 +23,7 @@ public static class AssetCompiler
         ArgumentNullException.ThrowIfNull(minifier);
         var root = Path.GetFullPath(wwwrootPath);
         var scope = Builder.NormalizeScope(wwwrootScope);
-        const string version = "7.0.0";
+        const string version = "7.0.1";
         var schemes = new Builder().Do(new Req(false, root, version, scope));
 
         return PreparePages(root, scope, version, schemes.Pages.ToFrozenDictionary(),
@@ -40,6 +40,7 @@ public static class AssetCompiler
         var css = new Core.HtmlGenerator.PageCssFile.Builder();
         foreach (var page in pages)
         {
+            var inputs = cache.GetPageInputs(root, page.Key, page.Value, modules);
             js.Create(new Core.HtmlGenerator.PageJsFile.Req
             {
                 Version = version,
@@ -48,7 +49,7 @@ public static class AssetCompiler
                 PageModules = modules,
                 DirectoryPath = root,
                 ScopeSegment = scope
-            }, cache);
+            }, cache, inputs);
             css.Create(new Core.HtmlGenerator.PageCssFile.Req
             {
                 Version = version,
@@ -57,7 +58,7 @@ public static class AssetCompiler
                 PageModules = modules,
                 DirectoryPath = root,
                 ScopeSegment = scope
-            }, cache);
+            }, cache, inputs);
         }
         return new AssetBuildReport(pages.Count, cache.MinifiedCount, cache.ReusedCount, cache.RawCount);
     }

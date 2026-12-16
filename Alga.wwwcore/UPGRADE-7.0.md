@@ -1,8 +1,8 @@
-# Alga.wwwcore 7.0.0 — Native AOT preparation and embedded NUglify
+# Alga.wwwcore 7.0.1 — Native AOT, embedded NUglify and synchronized assets
 
 ## What changed
 
-7.0.0 is based on the optimized 6.1.0 runtime. The Root(ClientSettings, bool), WriteHtml and TryWriteHtml entry points are preserved. The core targets net10.0 and has no external NuGet dependency. NUglify 1.24.1 sources compile directly into the core. No optional adapter package is needed. Alga.wwwcore.AssetTool is a source-only build-time executable which calls the public AssetCompiler API.
+7.0.1 builds on 7.0.0 (based on the optimized 6.1.0 runtime) and adds synchronized JS/CSS bundles (format v3). The Root(ClientSettings, bool), WriteHtml and TryWriteHtml entry points are preserved. The core targets net10.0 and has no external NuGet dependency. NUglify 1.24.1 sources compile directly into the core. No optional adapter package is needed. Alga.wwwcore.AssetTool is a source-only build-time executable which calls the public AssetCompiler API.
 
 The upstream release targets .NET 10 with IsAotCompatible enabled; our relocated source and embedded resources must still be verified by the supplied AOT regression runner. Source-generated metadata replaces JSON reflection, including Telegram DTO parsing. JsonBuilder writes directly to Utf8JsonWriter and supports explicit JsonTypeInfo for custom DTOs. JavaScript literals use JsonEncodedText with the default safe encoder.
 
@@ -20,7 +20,7 @@ dotnet run --project Alga.wwwcore.AssetTool/Alga.wwwcore.AssetTool.csproj -c Rel
 
 Use --strict to fail the build if NUglify reports any minification error instead of emitting a raw fallback. Production deployment must include source files, scheme.json files and all generated versioned bundles. The runtime validates source fingerprints to prevent stale bundles and still scans current schemes. AssetTool does not write the app's manifest or app.js/serviceworker.js; those remain the responsibility of Root, and the production wwwroot must be writable when they need updating.
 
-The filename pattern remains script.<64 hex>.min.js, style.<64 hex>.min.css or .raw.js/.raw.css. The fingerprint format changes (bundle-v2) to use an explicit minifier cache key shared by build tool and runtime. Thus previously generated 6.1.0 assets have different names and are not automatically reused; old files are not deleted.
+The filename pattern remains script.<64 hex>.min.js, style.<64 hex>.min.css or .raw.js/.raw.css. The fingerprint format is now bundle-v3: the same SHA-256 page version covers ordered JS and CSS sources, paths, and the explicit minifier cache key shared by build tool and runtime. Ordinary JS and CSS bundles share the exact same version. CSS references are rebased when safely possible; syntax that cannot be merged safely remains isolated in its original directory with a version derived from the page version. Existing bundle-v2 and 6.1.0 assets have different names and will be rebuilt once; old files are not deleted. Run AssetTool again before strict prebuilt deployment.
 
 ### 2. Configure the AOT application
 

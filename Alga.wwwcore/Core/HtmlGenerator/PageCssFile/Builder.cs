@@ -1,42 +1,64 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Alga.wwwcore.Core.HtmlGenerator.PageCssFile;
 
-public partial class Builder
+public class Builder
 {
-    // Conservative: keep CSS that may resolve relative resources in its own directory.
-    // False positives only cost an extra stylesheet request instead of broken images/fonts.
-    [GeneratedRegex(@"url\s*\(|(?:-webkit-)?image-set\s*\(|@import|@charset", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ResourceReference();
+    public void Create(Req req)
+    {
+        var cache = new AssetBuildCache(req.Minifier, req.MinifierCacheKey, req.RequirePrebuilt);
+        Create(req, cache, cache.GetPageInputs(req.DirectoryPath, req.Key, req.PageModel, req.PageModules));
+    }
 
-    public void Create(Req req) => Create(req, new AssetBuildCache(req.Minifier, req.MinifierCacheKey, req.RequirePrebuilt));
-
-    internal void Create(Req req, AssetBuildCache cache)
+    internal void Create(Req req, AssetBuildCache cache, AssetBuildCache.PageInputs inputs)
     {
         req.PageModel.Styles = null;
+        req.PageModel.style = null;
         var pagePath = SchemesGenerator.Builder.LocalPath(req.DirectoryPath, req.Key);
-        if (!Directory.Exists(pagePath)) return;
-        var files = AssetBuildCache.Collect(req.DirectoryPath, req.Key, req.PageModel, req.PageModules, ".css", "style.css");
-        if (files.Count == 0) return;
-        var separate = files.Any(f => ResourceReference().IsMatch(cache.Read(f))) &&
-            (files.Count > 1 || Path.GetDirectoryName(files[0]) != pagePath);
-        if (separate)
+        if (!Directory.Exists(pagePath) || inputs.Styles.Count == 0) return;
+        if (cache.TryReuse(pagePath, "style", ".css", inputs.Generation, out var existing))
         {
-            var urls = new List<string>(files.Count);
-            foreach (var file in files)
-            {
-                var directory = Path.GetDirectoryName(file)!;
-                var name = cache.Build(directory, Path.GetFileNameWithoutExtension(file), ".css", cache.Read(file));
-                urls.Add(AssetBuildCache.Url(req.DirectoryPath, Path.Combine(directory, name)));
-            }
-            req.PageModel.Styles = urls;
+            req.PageModel.style = req.Key.TrimEnd('/') + "/" + existing;
             return;
         }
 
+        // Bundle consecutive compatible stylesheets, retaining the original cascade order.
+        // Styles with constructs that cannot safely be moved remain in their own directory.
+        var urls = new List<string>();
         var sb = new StringBuilder();
-        foreach (var file in files) sb.Append(cache.Read(file)).Append('\n');
-        var cssName = cache.Build(pagePath, "style", ".css", sb.ToString());
-        req.PageModel.style = req.Key.TrimEnd('/') + "/" + cssName;
+        var pending = false;
+        // If a custom property contains a relative URL, consumers in other
+        // stylesheets may resolve it against their own original locations.
+        var preserveDirectories = inputs.Styles.Any(file =>
+            cache.RebaseCss(req.DirectoryPath, file).PreservePageDirectories);
+        foreach (var file in inputs.Styles)
+        {
+            var rebased = preserveDirectories ? null : cache.RebaseCss(req.DirectoryPath, file).Text;
+            if (rebased is not null)
+            {
+                sb.Append(rebased).Append('\n');
+                pending = true;
+                continue;
+            }
+
+            Flush(split: true);
+            var folder = Path.GetDirectoryName(file)!;
+            var name = cache.Build(folder, Path.GetFileNameWithoutExtension(file), ".css",
+                cache.Read(file), inputs.Generation, "css-source:" + AssetBuildCache.Url(req.DirectoryPath, file));
+            urls.Add(AssetBuildCache.Url(req.DirectoryPath, Path.Combine(folder, name)));
+        }
+        Flush(split: urls.Count != 0);
+
+        if (urls.Count == 1) req.PageModel.style = urls[0];
+        else req.PageModel.Styles = urls;
+
+        void Flush(bool split)
+        {
+            if (!pending) return;
+            var name = cache.Build(pagePath, "style", ".css", sb.ToString(), inputs.Generation, split ? "css-run:" + urls.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+            urls.Add(req.Key.TrimEnd('/') + "/" + name);
+            sb.Clear();
+            pending = false;
+        }
     }
 }

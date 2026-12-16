@@ -1,4 +1,4 @@
-# Alga.wwwcore 7.0.0
+# Alga.wwwcore 7.0.1
 
 A .NET 10 library for ASP.NET Core web applications: page and module discovery,
 SEO/JSON-LD HTML generation, versioned JS/CSS bundles, PWA manifest and
@@ -8,13 +8,17 @@ service-worker generation, Telegram Mini App helpers and AOT-friendly JSON.
 library from source; no separate minifier package or runtime DLL is required.
 Native AOT is configured on the executable. See the verification steps below.
 
+Version 7.0.1 introduces synchronized JS/CSS cache versions and safe stylesheet
+bundling. A nullable Yandex Market category ID is no longer dereferenced;
+missing category IDs are omitted.
+
 ## Installation
 
 ```bash
-dotnet add package Alga.wwwcore --version 7.0.0
+dotnet add package Alga.wwwcore --version 7.0.1
 ```
 
-The command assumes version 7.0.0 has been published to your configured feed.
+The command assumes version 7.0.1 has been published to your configured feed.
 For a local package, build/pack this source (see Release). No package has
 been automatically published by this source archive.
 
@@ -107,6 +111,36 @@ By default production startup minifies JS/CSS only when a content-addressed
 bundle is missing. Matching .min files from an earlier build are reused.
 If the minifier reports errors, the unminified content is stored as .raw
 with a diagnostic; it is not treated as successful minification.
+
+### Synchronized page assets (bundle format v3)
+
+Production normally serves one combined JavaScript file and one combined CSS
+file per page, with the same SHA-256 version in both filenames. The version
+covers the ordered JS and CSS source files (including their paths and contents)
+and the minifier cache key. Changing either type, adding/removing a module or
+changing the module order generates a new pair only for affected pages. Existing
+matching bundles are reused; minification is not performed per HTTP request.
+
+CSS keeps the declared module order followed by page styles. Relative resource
+URLs in ordinary CSS, including fonts and image-set(), are rebased to the path
+under wwwroot; absolute URLs, data URLs and local fragments are left unchanged.
+Stylesheets that cannot safely be concatenated (e.g. @import, @namespace,
+@charset or unsupported escaped URL syntax) remain separate in their original
+directories, and adjacent compatible sheets are still combined in cascade order.
+Their filenames are derived from the same page version. Relative URL tokens
+stored in CSS custom properties may resolve at the consumer's location: such
+pages retain separate stylesheets to preserve directory semantics. Prefer
+wwwroot-relative or absolute URLs in custom properties, particularly for
+advanced token substitution and imported stylesheets.
+
+When an ordinary generated pair already exists, its matching filenames are
+reused before concatenation/rebasing. Source hashes are still checked.
+
+Debug mode continues to serve original files. Changes to source assets are
+picked up on the next initialization or build; no per-request file watching is
+performed. Re-run AssetTool for strict prebuilt deployment. Old generated files
+are retained for browser/CDN caches and in-flight deployments. A JS-only change
+also versions the CSS, so the browser may download the unchanged CSS once.
 
 ```csharp
 using Alga.wwwcore.Helpers;

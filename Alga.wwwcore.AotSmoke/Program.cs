@@ -20,7 +20,7 @@ var settings = new ClientSettings
     BaseUrl = Environment.GetEnvironmentVariable("ALGA_BASE_URL") ?? "http://127.0.0.1:5080",
     Name = "Alga Native AOT smoke test",
     NameShort = "Alga",
-    Description = "Alga.wwwcore 7.0.0",
+    Description = "Alga.wwwcore 7.0.1",
     RequirePrebuiltAssets = strict == "1"
 };
 var root = new Root(settings, false);
@@ -58,7 +58,7 @@ app.MapGet("/health", (RequestDelegate)(async context =>
 {
     context.Response.ContentType = "application/json";
     context.Response.Headers.CacheControl = "no-store";
-    var result = new SmokeModel("Alga.wwwcore 7.0.0",
+    var result = new SmokeModel("Alga.wwwcore 7.0.1",
         RuntimeFeature.IsDynamicCodeSupported, JsonSerializer.IsReflectionEnabledByDefault);
     await JsonSerializer.SerializeAsync(context.Response.Body, result, SmokeJsonContext.Default.SmokeModel,
         context.RequestAborted);

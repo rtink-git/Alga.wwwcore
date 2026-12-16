@@ -47,7 +47,16 @@ try
     Put("Moona/Pages/Home/script.js", "export function HomeUIS(){ window.result = Example.value; }");
     Put("Moona/Pages/Home/style.css", ".page{ color: black; }");
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 1; } }");
-    Put("Moona/Modules/Base/style.css", ".base{background-image:url('./content/a.png')}");
+    Put("Moona/Modules/Base/style.css", """
+        /* url('do-not-rewrite.png') */
+        :root{--ordinary-color:gold;--absolute-image:url(/assets/bg.png)}
+        .base{background-image:url('./content/a.png?x=1#icon')}
+        .absolute{background:url(https://cdn.example.org/a.png);mask:url(#svg);cursor:url(/shared/cursor.cur), auto}
+        .data{background:url("data:image/png;base64,AAAA")}
+        @font-face{font-family:Example;src:url(../fonts/example.woff2)}
+        .image{background-image:image-set("content/one.png" 1x, url(content/two.png) 2x type("image/png"))}
+        .literal::before{content:"url(fake.png)"}
+        """);
     Put("Moona/Modules/CssOnly/style.css", ".cssOnly{color:gold}");
     Put("Moona/Pages/EmptyModules/scheme.json", "{}");
     Put("Moona/Pages/EmptyModules/script.js", "export function EmptyModulesUIS(){}");
@@ -101,15 +110,34 @@ try
     var prod = new Root(settings, false);
     var production = Render(prod, key, seo, model);
     string ScriptUrl(string page) => Regex.Match(page, "href=\"([^\"]+\\.(?:min|raw)\\.js)\"").Groups[1].Value;
+    string[] CssUrls(string page) => Regex.Matches(page, "rel=\"stylesheet\" href=\"([^\"]+)\"")
+        .Select(m => m.Groups[1].Value).ToArray();
     var firstScript = ScriptUrl(production);
+    var firstCss = CssUrls(production).Single();
+    string AssetVersion(string url) => Regex.Match(url, @"\.([0-9a-f]{64})\.(?:min|raw)\.").Groups[1].Value;
+    Assert(AssetVersion(firstScript) == AssetVersion(firstCss), "JS and CSS share the exact page hash");
+    var unrelatedPage = "/Moona/Pages/EmptyModules";
+    var unrelatedScript = ScriptUrl(Render(prod, unrelatedPage, seo, null));
     Assert(firstScript.Length > 0, "production bundle URL");
     Assert(Regex.IsMatch(firstScript, @"\.[0-9a-f]{64}\.(min|raw)\.js$"), "content version");
     string Local(string url) => Path.Combine(dir, url.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
     Assert(File.Exists(Local(firstScript)), "bundle exists");
     Assert(File.ReadAllText(Local(firstScript)).Split("class Example").Length == 2, "no duplicate JS definitions");
-    Assert(production.Contains("/Moona/Modules/Base/style."), "relative CSS stays in original folder");
-    Assert(production.Contains("/Moona/Pages/Home/style."), "page CSS included");
-    Assert(production.Contains("/Moona/Modules/CssOnly/style."), "direct module CSS included");
+    Assert(firstCss.StartsWith(key + "/style.") && File.Exists(Local(firstCss)), "one page CSS bundle");
+    var bundledCss = File.ReadAllText(Local(firstCss));
+    Assert(bundledCss.Contains("/Moona/Modules/Base/content/a.png?x=1#icon"), "relative CSS resource rebased");
+    Assert(bundledCss.Contains("/Moona/Modules/Base/../fonts/example.woff2"), "parent directory URL");
+    Assert(bundledCss.Contains("/Moona/Modules/Base/content/one.png") &&
+           bundledCss.Contains("/Moona/Modules/Base/content/two.png") &&
+           bundledCss.Contains("type(\"image/png\")"), "image-set URLs and MIME string");
+    Assert(bundledCss.Contains("https://cdn.example.org/a.png") && bundledCss.Contains("url(#svg)") &&
+           bundledCss.Contains("url(/shared/cursor.cur)") && bundledCss.Contains("data:image/png;base64,AAAA"),
+           "absolute, fragment and data URLs unchanged");
+    Assert(bundledCss.Contains("/* url('do-not-rewrite.png') */") &&
+           bundledCss.Contains("content:\"url(fake.png)\""), "comments and non-URL strings unchanged");
+    Assert(bundledCss.IndexOf(".base", StringComparison.Ordinal) < bundledCss.IndexOf(".cssOnly", StringComparison.Ordinal) &&
+           bundledCss.IndexOf(".cssOnly", StringComparison.Ordinal) < bundledCss.IndexOf(".page", StringComparison.Ordinal),
+           "module and page CSS cascade order");
     Assert(production.Contains("/Moona/manifest.json") && File.Exists(Local("/Moona/manifest.json")), "scoped manifest");
     Assert(production.Contains("/Moona/app.js") && File.Exists(Local("/Moona/app.js")), "scoped app");
     Assert(File.ReadAllText(Local("/Moona/app.js")).Contains("/Moona/serviceworker.js") && File.Exists(Local("/Moona/serviceworker.js")), "scoped worker");
@@ -117,11 +145,27 @@ try
 
     File.SetLastWriteTimeUtc(Local(firstScript), new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
     var oldTime = File.GetLastWriteTimeUtc(Local(firstScript));
-    var nextScript = ScriptUrl(Render(new Root(settings, false), key, seo, model));
-    Assert(firstScript == nextScript && File.GetLastWriteTimeUtc(Local(nextScript)) == oldTime, "unchanged output reused, not rewritten");
+    File.SetLastWriteTimeUtc(Local(firstCss), oldTime);
+    var oldCssTime = File.GetLastWriteTimeUtc(Local(firstCss));
+    var unchanged = Render(new Root(settings, false), key, seo, model);
+    var nextScript = ScriptUrl(unchanged);
+    Assert(firstScript == nextScript && File.GetLastWriteTimeUtc(Local(nextScript)) == oldTime, "unchanged JS reused, not rewritten");
+    Assert(CssUrls(unchanged).Single() == firstCss && File.GetLastWriteTimeUtc(Local(firstCss)) == oldCssTime,
+           "unchanged CSS reused, not rewritten");
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 2; } }");
-    var changedScript = ScriptUrl(Render(new Root(settings, false), key, seo, model));
-    Assert(changedScript != firstScript && File.Exists(Local(firstScript)), "version changes, older asset preserved");
+    var changedRoot = new Root(settings, false);
+    var changed = Render(changedRoot, key, seo, model);
+    var changedScript = ScriptUrl(changed);
+    var changedCss = CssUrls(changed).Single();
+    Assert(changedScript != firstScript && File.Exists(Local(firstScript)), "JS version changes, older asset preserved");
+    Assert(AssetVersion(changedScript) == AssetVersion(changedCss), "new JS and CSS share the exact page hash");
+    Assert(changedCss != firstCss && File.Exists(Local(firstCss)) && File.ReadAllText(Local(changedCss)) == bundledCss,
+           "JS change rebuilds and versions CSS with same contents");
+    Assert(ScriptUrl(Render(changedRoot, unrelatedPage, seo, null)) == unrelatedScript, "unrelated page is unchanged");
+    Put("Moona/Pages/Home/style.css", ".page{ color: blue; }");
+    var cssChanged = Render(new Root(settings, false), key, seo, model);
+    Assert(ScriptUrl(cssChanged) != changedScript && CssUrls(cssChanged).Single() != changedCss,
+           "CSS change invalidates JS and CSS together");
     // Now turn on the default built-in minifier and verify it is actually used.
     // Use a new source so an earlier raw fallback cannot hide a cache miss.
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 4; } }");
@@ -137,7 +181,10 @@ try
     var minifier = new FixtureMinifier();
     var prepared = AssetCompiler.Prepare(dir, settings.WwwrootScope, minifier);
     Assert(prepared.Minified > 0 && prepared.Pages == 2 && minifier.Calls > 0, "build-time compiler");
-    var prebuiltScript = ScriptUrl(Render(new Root(settings, false), key, seo, model));
+    var prebuilt = Render(new Root(settings, false), key, seo, model);
+    var prebuiltScript = ScriptUrl(prebuilt);
+    var prebuiltCss = CssUrls(prebuilt).Single();
+    Assert(prebuiltCss.EndsWith(".min.css") && File.Exists(Local(prebuiltCss)), "strict runtime uses one prebuilt CSS");
     Assert(prebuiltScript.EndsWith(".min.js") && File.Exists(Local(prebuiltScript)), "strict runtime uses prebuilt asset");
     int callsBefore = minifier.Calls;
     var repeated = AssetCompiler.Prepare(dir, settings.WwwrootScope, minifier);
@@ -146,7 +193,9 @@ try
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 3; } }");
     Expect<FileNotFoundException>(() => new Root(settings, false), "changed sources invalidate prebuilt cache");
     AssetCompiler.Prepare(dir, settings.WwwrootScope, minifier);
-    Assert(ScriptUrl(Render(new Root(settings, false), key, seo, model)) != prebuiltScript, "new hash");
+    var updatedPrebuilt = Render(new Root(settings, false), key, seo, model);
+    Assert(ScriptUrl(updatedPrebuilt) != prebuiltScript && CssUrls(updatedPrebuilt).Single() != prebuiltCss,
+           "new pair of prebuilt hashes");
     settings.AssetMinifier = minifier;
     Expect<ArgumentException>(() => new Root(settings, false), "strict mode rejects runtime minifier");
     settings.AssetMinifier = null;
@@ -159,6 +208,21 @@ try
     Assert(rawPath.EndsWith(".raw.js"), "raw fallback matches prebuild");
     foreach (var name in new[] {"Moona/my-app.js", "Moona/custom-manifest.json", "Moona/extra-serviceworker.js", "Moona/Pages/Home/vendor.min.js"})
         Assert(File.Exists(Local(name)), "unrelated file kept");
+    // Incompatible CSS is isolated, but consecutive ordinary sheets still merge.
+    Put("Moona/Modules/Base/style.css", "@import \"./theme.css\"; .base{background:url('./content/a.png')}");
+    var imports = CssUrls(Render(new Root(settings, false), key, seo, model));
+    Assert(imports.Length == 2 && imports[0].StartsWith("/Moona/Modules/Base/style.") &&
+           imports[1].StartsWith(key + "/style."), "ordered fallback only for @import stylesheet");
+    Assert(File.ReadAllText(Local(imports[0])).Contains("@import \"./theme.css\"") &&
+           File.ReadAllText(Local(imports[1])).Contains(".cssOnly") &&
+           File.ReadAllText(Local(imports[1])).Contains(".page"), "fallback preserves URL and cascade");
+    // Relative URLs stored in CSS variables resolve at the use site.
+    Put("Moona/Modules/Base/style.css", ":root{--picture:url(relative.png)}");
+    Put("Moona/Pages/Home/style.css", ".page{background:var(--picture)}");
+    var variableCss = CssUrls(Render(new Root(settings, false), key, seo, model));
+    Assert(variableCss.Length == 3 && variableCss[0].StartsWith("/Moona/Modules/Base/style.") &&
+           variableCss[1].StartsWith("/Moona/Modules/CssOnly/style.") && variableCss[2].StartsWith(key + "/style."),
+           "relative custom-property URL preserves every original stylesheet directory");
     // Root-level page, no nested directories necessary.
     Put("scheme.json", "{}");
     Put("script.js", $"export function {Path.GetFileName(dir).Replace('-', '_')}UIS(){{}}");
@@ -214,6 +278,19 @@ try
     var yandexBytes = yandex.GenerateXmlInBytes(new() { Items = [new() { Title = "Event", Link = "https://moona.example/a?x=1&y=2", EventDateUtc = DateTime.UtcNow, ImageUrl = "https://img.example/a?x=1&y=\"2\"" }] });
     var yandexXml = XDocument.Parse(Encoding.UTF8.GetString(yandexBytes));
     Assert(yandexXml.Descendants(XName.Get("content", "http://search.yahoo.com/mrss/")).Single().Attribute("url")?.Value.Contains("&y=\"2\"") == true, "Yandex XML attributes escaped");
+
+    var market = new Alga.wwwcore.Helpers.YandexMarketLanguage.Builder("MOONA", "MOONA", "https://moona.example/", "USD");
+    using var marketStream = market.GenerateXmlStream(new()
+    {
+        Offers =
+        [
+            new() { Id = "1", Url = "https://moona.example/a", Name = "A", Price = 1m, CategoryId = null },
+            new() { Id = "2", Url = "https://moona.example/b", Name = "B", Price = 2m, CategoryId = "42" }
+        ]
+    });
+    var marketOffers = XDocument.Load(marketStream).Descendants("offer").ToArray();
+    Assert(marketOffers.Length == 2 && marketOffers[0].Element("categoryId") is null &&
+           marketOffers[1].Element("categoryId")?.Value == "42", "Yandex Market nullable category ID");
 
     var sitemap = Alga.wwwcore.Helpers.SitemapXML.Builder.GenerateString(new() { Urls = [new() { Loc = "https://moona.example/a?x=1&y=2", AlternateUrls = new() { ["ru"] = "https://moona.example/ru" } }] });
     var xml = XDocument.Parse(sitemap);

@@ -96,8 +96,8 @@ public class Builder
 
                 w.WriteElementString("url", o.Url);
                 w.WriteElementString("price", o.Price.ToString("0.##", CultureInfo.InvariantCulture));
-                // if (o.CategoryId != Guid.Empty)
-                w.WriteElementString("categoryId", o.CategoryId.ToString());
+                if (!string.IsNullOrWhiteSpace(o.CategoryId))
+                    w.WriteElementString("categoryId", o.CategoryId);
                 w.WriteElementString("currencyId", o.CurrencyId);
                 w.WriteElementString("name", o.Name);
 
