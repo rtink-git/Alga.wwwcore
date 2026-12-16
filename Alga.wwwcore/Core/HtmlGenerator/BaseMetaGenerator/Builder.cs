@@ -5,14 +5,15 @@ namespace Alga.wwwcore.Core.HtmlGenerator.BaseMetaGenerator;
 
 public class Builder
 {
+    internal const string DocumentHead = """
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        """;
+
     public StringBuilder Do(Req req)
     {
         var sb = new StringBuilder();
-
-        sb.Append("""
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            """);
+        sb.Append(DocumentHead);
 
         // ---------- Analytics ----------
 
@@ -113,7 +114,9 @@ public class Builder
                 : WebUtility.HtmlEncode($"/{req.ScopeSegment}");
 
             sb.Append($"<link rel=\"manifest\" href=\"{scopePrefix}/manifest.json\">");
-            sb.Append($"<script src=\"{scopePrefix}/app.js\" defer></script>");
+            var appUrl = req.AppScriptUrl is { Length: > 0 } url
+                ? WebUtility.HtmlEncode(url) : scopePrefix + "/app.js";
+            sb.Append($"<script src=\"{appUrl}\" defer></script>");
         }
 
         return sb;

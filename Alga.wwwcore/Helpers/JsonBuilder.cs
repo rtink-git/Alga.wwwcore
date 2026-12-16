@@ -133,12 +133,18 @@ public class JsonBuilder
     }
 
     public string ToJson(bool indented = true)
+        => Encoding.UTF8.GetString(BuildJsonBuffer(indented).WrittenSpan);
+
+    /// <summary>Compact UTF-8 output suitable for Root.WriteHtmlUtf8.</summary>
+    public byte[] ToUtf8Json(bool indented = false) => BuildJsonBuffer(indented).WrittenSpan.ToArray();
+
+    private ArrayBufferWriter<byte> BuildJsonBuffer(bool indented)
     {
         var buffer = new ArrayBufferWriter<byte>(256);
         using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = indented });
         WriteTo(writer);
         writer.Flush();
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return buffer;
     }
 
     public override string ToString() => ToJson();

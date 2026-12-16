@@ -10,7 +10,8 @@ namespace Alga.wwwcore.Core.HtmlGenerator;
 /// </summary>
 internal static class CssResourceRebaser
 {
-    internal readonly record struct Result(string? Text, bool PreservePageDirectories = false);
+    internal readonly record struct Result(string? Text, bool PreservePageDirectories = false,
+        string? Reason = null, bool HasImport = false, bool UsesVariables = false);
 
     internal static Result TryRebase(string root, string path, string css)
     {
@@ -24,10 +25,18 @@ internal static class CssResourceRebaser
         var brackets = 0;
         var customPropertyDepth = -1;
         var relativeCustomProperty = false;
+        string? isolationReason = null;
+        var hasImport = false;
+        var usesVariables = false;
 
-        // An unsupported sheet with custom property declarations may expose
-        // unresolved URLs to other sheets. Keep all original directories.
-        Result Unsupported() => new(null, relativeCustomProperty || css.Contains("--", StringComparison.Ordinal));
+        // Unparseable tokens may hide a relative URL in a custom property.
+        // Do not guess in that case. Recognizable at-rules, however, do not
+        // require abandoning the scan merely because color variables exist.
+        Result Unsupported(string reason = "unrecognized or unbalanced syntax") =>
+            new(null, relativeCustomProperty || css.Contains("--", StringComparison.Ordinal),
+                relativeCustomProperty ? "relative URL in CSS custom property" : reason,
+                hasImport || css.Contains("@import", StringComparison.OrdinalIgnoreCase),
+                usesVariables || css.Contains("var(", StringComparison.OrdinalIgnoreCase));
 
         for (var i = 0; i < css.Length;)
         {
@@ -57,8 +66,15 @@ internal static class CssResourceRebaser
                 var start = ++i;
                 while (i < css.Length && IsName(css[i])) i++;
                 var rule = css.AsSpan(start, i - start);
-                if (EqualsName(rule, "import") || EqualsName(rule, "namespace") ||
-                    EqualsName(rule, "charset")) return Unsupported();
+                if (EqualsName(rule, "import"))
+                {
+                    hasImport = true;
+                    isolationReason ??= "@import";
+                }
+                else if (EqualsName(rule, "namespace") || EqualsName(rule, "charset"))
+                    isolationReason ??= "@" + rule.ToString();
+                // Continue tokenizing to distinguish ordinary CSS variables
+                // from relative URL tokens in custom-property declarations.
                 continue;
             }
             if (IsName(ch))
@@ -70,6 +86,7 @@ internal static class CssResourceRebaser
                     name.StartsWith("--", StringComparison.Ordinal) && FollowedByColon(css, i))
                     customPropertyDepth = braces;
                 if (i == css.Length || css[i] != '(') continue;
+                if (EqualsName(name, "var")) usesVariables = true;
                 if (EqualsName(name, "url"))
                 {
                     if (!ReadUrl(css, i + 1, out var from, out var to, out var end) ||
@@ -101,8 +118,10 @@ internal static class CssResourceRebaser
             i++;
         }
         if (braces != 0 || brackets != 0 || functions.Count != 0) return Unsupported();
-        if (output is null) return new Result(css);
-        return new Result(output.Append(css, copied, css.Length - copied).ToString());
+        if (isolationReason is not null)
+            return new Result(null, relativeCustomProperty, isolationReason, hasImport, usesVariables);
+        if (output is null) return new Result(css, UsesVariables: usesVariables);
+        return new Result(output.Append(css, copied, css.Length - copied).ToString(), UsesVariables: usesVariables);
 
         bool Rebase(int from, int to)
         {

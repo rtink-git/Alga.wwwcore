@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Alga.wwwcore.Core.FileGenerators.AppJs;
 
 sealed class Builder
 {
-    public void Do(Req req)
+    public string Do(Req req)
     {
         var background = JsLiteral.String(req.BackgroundColor ?? "#FFFFFF");
         var workerUrl = JsLiteral.String(req.ServiceWorkerUrl);
@@ -67,6 +70,13 @@ sealed class Builder
             if (document.readyState === 'complete') registerServiceWorker();
             else window.addEventListener('load', registerServiceWorker, { once: true });
             """;
+        // Retain the historical URL for existing clients, but new HTML uses an
+        // immutable content-versioned bootstrap. Service worker URL stays stable.
         AtomicFile.WriteIfChanged(Path.Combine(req.DirectoryPath, "app.js"), js);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(js)));
+        var name = $"app.{hash}.raw.js";
+        var path = Path.Combine(req.DirectoryPath, name);
+        if (!File.Exists(path)) AtomicFile.WriteText(path, js);
+        return name;
     }
 }

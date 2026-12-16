@@ -1,4 +1,4 @@
-> Historical migration guide for 6.1.0; see UPGRADE-7.0.md for current 7.0.1.
+> Historical migration guide for 6.1.0; see UPGRADE-7.0.md for current 7.1.0.
 
 # Alga.wwwcore 6.1.0 — migration guide
 

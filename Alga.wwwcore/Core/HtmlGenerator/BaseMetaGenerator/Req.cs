@@ -36,4 +36,5 @@ public class Req
 
     public bool UseTelegram { get; set; }
     public string? ScopeSegment { get; init; }
+    internal string? AppScriptUrl { get; init; }
 }

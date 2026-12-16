@@ -20,7 +20,7 @@ var settings = new ClientSettings
     BaseUrl = Environment.GetEnvironmentVariable("ALGA_BASE_URL") ?? "http://127.0.0.1:5080",
     Name = "Alga Native AOT smoke test",
     NameShort = "Alga",
-    Description = "Alga.wwwcore 7.0.1",
+    Description = "Alga.wwwcore 7.1.0",
     RequirePrebuiltAssets = strict == "1"
 };
 var root = new Root(settings, false);
@@ -30,7 +30,7 @@ app.UseStaticFiles();
 app.MapGet("/", (RequestDelegate)(async context =>
 {
     var dto = new SmokeModel("Native AOT", RuntimeFeature.IsDynamicCodeSupported, JsonSerializer.IsReflectionEnabledByDefault);
-    var model = JsonSerializer.Serialize(dto, SmokeJsonContext.Default.SmokeModel);
+    var model = JsonSerializer.SerializeToUtf8Bytes(dto, SmokeJsonContext.Default.SmokeModel);
     var seo = new SeoPageOptions
     {
         Title = "Alga.wwwcore AOT",
@@ -46,7 +46,7 @@ app.MapGet("/", (RequestDelegate)(async context =>
     };
     context.Response.ContentType = "text/html; charset=utf-8";
     context.Response.Headers.CacheControl = "no-store";
-    if (!root.TryWriteHtml(context.Response.BodyWriter, "/Pages/Home", seo, model))
+    if (!root.TryWriteHtmlUtf8(context.Response.BodyWriter, "/Pages/Home", seo, model))
     {
         context.Response.StatusCode = 404;
         return;
@@ -58,7 +58,7 @@ app.MapGet("/health", (RequestDelegate)(async context =>
 {
     context.Response.ContentType = "application/json";
     context.Response.Headers.CacheControl = "no-store";
-    var result = new SmokeModel("Alga.wwwcore 7.0.1",
+    var result = new SmokeModel("Alga.wwwcore 7.1.0",
         RuntimeFeature.IsDynamicCodeSupported, JsonSerializer.IsReflectionEnabledByDefault);
     await JsonSerializer.SerializeAsync(context.Response.Body, result, SmokeJsonContext.Default.SmokeModel,
         context.RequestAborted);

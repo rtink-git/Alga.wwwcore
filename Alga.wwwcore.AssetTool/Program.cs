@@ -22,13 +22,16 @@ try
         }
     }
     if (string.IsNullOrWhiteSpace(root)) throw new ArgumentException("--wwwroot is required.");
-    var report = AssetCompiler.Prepare(root, scope, strict);
-    Console.WriteLine($"Pages: {report.Pages}; minified: {report.Minified}; reused: {report.Reused}; new raw fallback: {report.Raw}");
+    var result = AssetCompiler.PrepareWithFiles(root, scope, strict);
+    var report = result.Report;
+    Console.WriteLine($"Pages: {report.Pages}; minified: {report.Minified}; reused: {report.Reused}; new raw fallback: {report.Raw}; bundling: {report.BundleElapsed.TotalMilliseconds:F1} ms; compression: {report.CompressionElapsed.TotalMilliseconds:F1} ms");
     if (report.Pages == 0)
     {
         Console.Error.WriteLine("No schemes found. Verify --wwwroot and --scope.");
         return 2;
     }
+    var compression = report.Compression;
+    Console.WriteLine($"Precompressed: {compression.Created} created; {compression.Reused} reused; {compression.Skipped} skipped; {compression.Unavailable} zstd unavailable; {compression.Errors} errors.");
     return 0;
 }
 catch (Exception error)

@@ -1,6 +1,7 @@
 using Alga.wwwcore;
 using Alga.wwwcore.Helpers;
 using System.IO.Pipelines;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -45,7 +46,8 @@ try
         {"modules":[" /Moona/Modules/Base/ ", "Modules\\Base", "/Moona/Modules/Base/script.js", "Modules/CssOnly/style.css"]}
         """);
     Put("Moona/Pages/Home/script.js", "export function HomeUIS(){ window.result = Example.value; }");
-    Put("Moona/Pages/Home/style.css", ".page{ color: black; }");
+    Put("Moona/Pages/Home/style.css", ".page{ color: black; }" +
+        string.Concat(Enumerable.Range(0, 200).Select(i => $".compress-test-{i}{{padding:{i}px;color:#123456}}")));
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 1; } }");
     Put("Moona/Modules/Base/style.css", """
         /* url('do-not-rewrite.png') */
@@ -82,6 +84,9 @@ try
     const string model = """{"text":"</script><script>bad</script>","x":"кириллица"}""";
 
     var debug = new Root(settings, true);
+    Assert(!Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any(p =>
+            p.EndsWith(".zst") || p.EndsWith(".br") || p.EndsWith(".gz")),
+        "debug never precompresses source files");
     var html = Render(debug, key, seo, model);
     Assert(html.Contains("<html lang=\"ru\">"), "language attribute");
     Assert(html.Contains("Куртка &lt; &amp; &quot;A&quot;"), "HTML title escaping");
@@ -93,6 +98,15 @@ try
     Assert(!html.Contains("<script>bad</script>"), "raw script injection prevented");
     Assert(GetJson(html, "page-model").GetProperty("text").GetString() == "</script><script>bad</script>", "JSON round-trip");
     Assert(seo.UrlCanonical is null, "SEO was not mutated");
+    var utf8Html = RenderUtf8(debug, key, seo, Encoding.UTF8.GetBytes(model));
+    Assert(utf8Html == html, "UTF-8 and string HTML have identical output");
+    // Place a supplementary Unicode character at the encoding chunk boundary.
+    var largeText = new string('x', 4086) + "😀" + new string('я', 4100) + "</ScRiPt>";
+    var largeModel = "{\"text\":\"" + largeText + "\"}";
+    var largeString = Render(debug, key, seo, largeModel);
+    var largeUtf8 = RenderUtf8(debug, key, seo, Encoding.UTF8.GetBytes(largeModel));
+    Assert(largeString == largeUtf8 && GetJson(largeUtf8, "page-model").GetProperty("text").GetString() == largeText,
+           "large UTF-8 model roundtrip including surrogate boundaries and script end");
     Assert(Regex.Matches(html, "<script src=\"/Moona/Modules/Base/script.js\"").Count == 1, "module deduplication");
     Assert(html.Contains("/Moona/Modules/CssOnly/style.css"), "direct CSS file");
     Assert(Render(debug, "/Moona/Pages/EmptyModules", seo, null).Contains("EmptyModulesUIS"), "missing modules");
@@ -115,7 +129,8 @@ try
     var firstScript = ScriptUrl(production);
     var firstCss = CssUrls(production).Single();
     string AssetVersion(string url) => Regex.Match(url, @"\.([0-9a-f]{64})\.(?:min|raw)\.").Groups[1].Value;
-    Assert(AssetVersion(firstScript) == AssetVersion(firstCss), "JS and CSS share the exact page hash");
+    Assert(AssetVersion(firstScript).Length == 64 && AssetVersion(firstCss).Length == 64 &&
+           AssetVersion(firstScript) == AssetVersion(firstCss), "shared JS/CSS generation");
     var unrelatedPage = "/Moona/Pages/EmptyModules";
     var unrelatedScript = ScriptUrl(Render(prod, unrelatedPage, seo, null));
     Assert(firstScript.Length > 0, "production bundle URL");
@@ -125,6 +140,28 @@ try
     Assert(File.ReadAllText(Local(firstScript)).Split("class Example").Length == 2, "no duplicate JS definitions");
     Assert(firstCss.StartsWith(key + "/style.") && File.Exists(Local(firstCss)), "one page CSS bundle");
     var bundledCss = File.ReadAllText(Local(firstCss));
+    var cssPath = Local(firstCss);
+    var cssBytes = File.ReadAllBytes(cssPath);
+    var compressedPaths = new List<string> { cssPath + ".br", cssPath + ".gz" };
+    foreach (var suffix in new[] { ".br", ".gz" })
+    {
+        using var input = File.OpenRead(cssPath + suffix);
+        using Stream decoder = suffix == ".br"
+            ? new BrotliStream(input, CompressionMode.Decompress)
+            : new GZipStream(input, CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        decoder.CopyTo(output);
+        Assert(output.ToArray().SequenceEqual(cssBytes), "production Root compressed CSS roundtrip " + suffix);
+    }
+    if (File.Exists(cssPath + ".zst"))
+    {
+        compressedPaths.Add(cssPath + ".zst");
+        Assert(File.ReadAllBytes(cssPath + ".zst").Take(4).SequenceEqual(new byte[] { 0x28, 0xB5, 0x2F, 0xFD }),
+            "production Root Zstandard frame");
+    }
+    var sidecarTime = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    foreach (var sidecar in compressedPaths) File.SetLastWriteTimeUtc(sidecar, sidecarTime);
+
     Assert(bundledCss.Contains("/Moona/Modules/Base/content/a.png?x=1#icon"), "relative CSS resource rebased");
     Assert(bundledCss.Contains("/Moona/Modules/Base/../fonts/example.woff2"), "parent directory URL");
     Assert(bundledCss.Contains("/Moona/Modules/Base/content/one.png") &&
@@ -139,7 +176,18 @@ try
            bundledCss.IndexOf(".cssOnly", StringComparison.Ordinal) < bundledCss.IndexOf(".page", StringComparison.Ordinal),
            "module and page CSS cascade order");
     Assert(production.Contains("/Moona/manifest.json") && File.Exists(Local("/Moona/manifest.json")), "scoped manifest");
-    Assert(production.Contains("/Moona/app.js") && File.Exists(Local("/Moona/app.js")), "scoped app");
+    var appUrl = Regex.Match(production, "src=\"(/Moona/app\\.[0-9a-f]{64}\\.raw\\.js)\"").Groups[1].Value;
+    Assert(appUrl.Length > 0 && File.Exists(Local(appUrl)) && File.Exists(Local("/Moona/app.js")),
+           "versioned bootstrap and legacy URL");
+    Assert(production.IndexOf("charset=\"utf-8\"", StringComparison.Ordinal) <
+           production.IndexOf("rel=\"modulepreload", StringComparison.Ordinal) &&
+           production.IndexOf("rel=\"modulepreload", StringComparison.Ordinal) <
+           production.IndexOf("Google Tag Manager", StringComparison.Ordinal) &&
+           production.IndexOf("rel=\"preload\" as=\"style", StringComparison.Ordinal) <
+           production.IndexOf("<title>", StringComparison.Ordinal) &&
+           production.IndexOf(appUrl, StringComparison.Ordinal) <
+           production.IndexOf("type=\"module", StringComparison.Ordinal),
+           "early asset discovery without changing bootstrap execution order");
     Assert(File.ReadAllText(Local("/Moona/app.js")).Contains("/Moona/serviceworker.js") && File.Exists(Local("/Moona/serviceworker.js")), "scoped worker");
     Assert(production.Contains("<body><!-- Google Tag Manager (noscript) -->"), "noscript in body");
 
@@ -152,20 +200,41 @@ try
     Assert(firstScript == nextScript && File.GetLastWriteTimeUtc(Local(nextScript)) == oldTime, "unchanged JS reused, not rewritten");
     Assert(CssUrls(unchanged).Single() == firstCss && File.GetLastWriteTimeUtc(Local(firstCss)) == oldCssTime,
            "unchanged CSS reused, not rewritten");
+    Assert(compressedPaths.All(p => File.GetLastWriteTimeUtc(p) == sidecarTime), "warm Root does not recompress unchanged files");
+    Assert(!File.Exists(Local(firstScript) + ".gz") && !File.Exists(Local(firstScript) + ".br") &&
+        !File.Exists(Local(firstScript) + ".zst"), "tiny JS is not precompressed");
+    // A missing variant is repaired independently without recompressing the
+    // remaining encodings or regenerating the bundle.
+    File.Delete(cssPath + ".gz");
+    _ = new Root(settings, false);
+    using (var input = File.OpenRead(cssPath + ".gz"))
+    using (var gzip = new GZipStream(input, CompressionMode.Decompress))
+    using (var output = new MemoryStream())
+    {
+        gzip.CopyTo(output);
+        Assert(output.ToArray().SequenceEqual(cssBytes), "missing gzip repaired on Root startup");
+    }
+    Assert(compressedPaths.Where(p => !p.EndsWith(".gz")).All(p => File.GetLastWriteTimeUtc(p) == sidecarTime)
+        && File.GetLastWriteTimeUtc(cssPath) == oldCssTime, "repair affects only missing sidecar");
+
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 2; } }");
     var changedRoot = new Root(settings, false);
     var changed = Render(changedRoot, key, seo, model);
     var changedScript = ScriptUrl(changed);
     var changedCss = CssUrls(changed).Single();
     Assert(changedScript != firstScript && File.Exists(Local(firstScript)), "JS version changes, older asset preserved");
-    Assert(AssetVersion(changedScript) == AssetVersion(changedCss), "new JS and CSS share the exact page hash");
-    Assert(changedCss != firstCss && File.Exists(Local(firstCss)) && File.ReadAllText(Local(changedCss)) == bundledCss,
-           "JS change rebuilds and versions CSS with same contents");
+    Assert(changedCss != firstCss && AssetVersion(changedCss) == AssetVersion(changedScript) && File.Exists(Local(firstCss)) &&
+           File.GetLastWriteTimeUtc(Local(firstCss)) == oldCssTime &&
+           File.ReadAllText(Local(changedCss)) == bundledCss,
+           "JS-only change publishes a fresh coordinated CSS generation; older CSS is intact");
+    Assert(File.Exists(Local(changedCss) + ".gz") && compressedPaths.All(File.Exists),
+           "new generation gets fresh sidecars; existing clients retain old sidecars");
     Assert(ScriptUrl(Render(changedRoot, unrelatedPage, seo, null)) == unrelatedScript, "unrelated page is unchanged");
     Put("Moona/Pages/Home/style.css", ".page{ color: blue; }");
     var cssChanged = Render(new Root(settings, false), key, seo, model);
-    Assert(ScriptUrl(cssChanged) != changedScript && CssUrls(cssChanged).Single() != changedCss,
-           "CSS change invalidates JS and CSS together");
+    Assert(ScriptUrl(cssChanged) != changedScript && CssUrls(cssChanged).Single() != changedCss &&
+           AssetVersion(ScriptUrl(cssChanged)) == AssetVersion(CssUrls(cssChanged).Single()),
+           "CSS-only change publishes a fresh coordinated JS/CSS generation");
     // Now turn on the default built-in minifier and verify it is actually used.
     // Use a new source so an earlier raw fallback cannot hide a cache miss.
     Put("Moona/Modules/Base/script.js", "class Example { static get value(){ return 4; } }");
@@ -195,7 +264,7 @@ try
     AssetCompiler.Prepare(dir, settings.WwwrootScope, minifier);
     var updatedPrebuilt = Render(new Root(settings, false), key, seo, model);
     Assert(ScriptUrl(updatedPrebuilt) != prebuiltScript && CssUrls(updatedPrebuilt).Single() != prebuiltCss,
-           "new pair of prebuilt hashes");
+           "prebuilt page pairs update together");
     settings.AssetMinifier = minifier;
     Expect<ArgumentException>(() => new Root(settings, false), "strict mode rejects runtime minifier");
     settings.AssetMinifier = null;
@@ -209,13 +278,22 @@ try
     foreach (var name in new[] {"Moona/my-app.js", "Moona/custom-manifest.json", "Moona/extra-serviceworker.js", "Moona/Pages/Home/vendor.min.js"})
         Assert(File.Exists(Local(name)), "unrelated file kept");
     // Incompatible CSS is isolated, but consecutive ordinary sheets still merge.
-    Put("Moona/Modules/Base/style.css", "@import \"./theme.css\"; .base{background:url('./content/a.png')}");
+    Put("Moona/Modules/Base/style.css", "@import \"./theme.css\"; :root{--ordinary-color:gold} .base{background:url('./content/a.png')}");
     var imports = CssUrls(Render(new Root(settings, false), key, seo, model));
     Assert(imports.Length == 2 && imports[0].StartsWith("/Moona/Modules/Base/style.") &&
            imports[1].StartsWith(key + "/style."), "ordered fallback only for @import stylesheet");
     Assert(File.ReadAllText(Local(imports[0])).Contains("@import \"./theme.css\"") &&
            File.ReadAllText(Local(imports[1])).Contains(".cssOnly") &&
            File.ReadAllText(Local(imports[1])).Contains(".page"), "fallback preserves URL and cascade");
+    Put("Moona/Modules/Base/style.css", "@namespace svg url(http://www.w3.org/2000/svg); :root{--color:gold} .base{color:var(--color)}");
+    var namespaces = CssUrls(Render(new Root(settings, false), key, seo, model));
+    Assert(namespaces.Length == 2, "ordinary color variables do not force all styles to split");
+    Put("Moona/Modules/Base/style.css", "@import \"./theme.css\"; :root{--ordinary-color:gold} .base{background:url('./content/a.png')}");
+    // An imported stylesheet can publish custom properties whose URLs are
+    // resolved by declarations in other sheets. Preserve original directories.
+    Put("Moona/Pages/Home/style.css", ".page{background:var(--imported-picture)}");
+    var importedVariables = CssUrls(Render(new Root(settings, false), key, seo, model));
+    Assert(importedVariables.Length == 3, "import + variable consumers preserve directories");
     // Relative URLs stored in CSS variables resolve at the use site.
     Put("Moona/Modules/Base/style.css", ":root{--picture:url(relative.png)}");
     Put("Moona/Pages/Home/style.css", ".page{background:var(--picture)}");
@@ -223,6 +301,32 @@ try
     Assert(variableCss.Length == 3 && variableCss[0].StartsWith("/Moona/Modules/Base/style.") &&
            variableCss[1].StartsWith("/Moona/Modules/CssOnly/style.") && variableCss[2].StartsWith(key + "/style."),
            "relative custom-property URL preserves every original stylesheet directory");
+    // Build API reports current files and page generation, not obsolete bundles.
+    var buildA = AssetCompiler.PrepareWithFiles(dir, settings.WwwrootScope);
+    var pageA = buildA.Pages.Single(p => p.Page == key);
+    Assert(pageA.Generation.Length == 64 && buildA.Files.All(File.Exists) &&
+           buildA.Files.Contains(Local(pageA.Script!)) && pageA.Styles.All(u => buildA.Files.Contains(Local(u))),
+           "current asset file list and page generation");
+    Put("Moona/Pages/Home/script.js", "export function HomeUIS(){ window.result = 123; }");
+    var buildB = AssetCompiler.PrepareWithFiles(dir, settings.WwwrootScope);
+    var pageB = buildB.Pages.Single(p => p.Page == key);
+    Assert(pageA.Generation != pageB.Generation && pageA.Script != pageB.Script &&
+           !pageA.Styles.Intersect(pageB.Styles).Any() && !buildB.Files.Contains(Local(pageA.Script!)),
+           "page generation updates both asset sets and excludes obsolete files");
+
+    // Known built-in parser failures are not retried on every startup; strict
+    // builds still reattempt and fail rather than accepting the cached fallback.
+    Put("Moona/Pages/Broken/scheme.json", "{}");
+    Put("Moona/Pages/Broken/script.js", "function {");
+    var rawA = AssetCompiler.PrepareWithFiles(dir, settings.WwwrootScope);
+    var broken = rawA.Pages.Single(p => p.Page == "/Moona/Pages/Broken");
+    Assert(broken.Script!.EndsWith(".raw.js") && File.Exists(Local(broken.Script) + ".alga-failed"),
+           "built-in failure marker");
+    var rawB = AssetCompiler.PrepareWithFiles(dir, settings.WwwrootScope);
+    Assert(rawB.Pages.Single(p => p.Page == broken.Page).Script == broken.Script &&
+           rawB.Report.Raw == 0 && rawB.Report.Minified == 0, "built-in fallback cache reuse");
+    Expect<InvalidOperationException>(() => AssetCompiler.Prepare(dir, settings.WwwrootScope, true),
+           "strict build does not accept cached raw failures");
     // Root-level page, no nested directories necessary.
     Put("scheme.json", "{}");
     Put("script.js", $"export function {Path.GetFileName(dir).Replace('-', '_')}UIS(){{}}");
@@ -230,6 +334,7 @@ try
     Assert(Render(unscoped, "/", seo, null).Contains("modulepreload\" href=\"/script.js"), "root page key");
 
     var reusable = new JsonBuilder().AddNested("child", b => b.AddString("hello", "world"));
+    Assert(Encoding.UTF8.GetString(reusable.ToUtf8Json()) == reusable.ToJson(false), "UTF-8 JSON builder parity");
     var a = reusable.BuildJsonObject();
     var b = reusable.BuildJsonObject();
     a["child"]!["hello"] = "changed";
@@ -330,6 +435,16 @@ static string Render(Root root, string key, SeoPageOptions seo, string? model, b
     using var stream = new MemoryStream();
     var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
     Assert(root.TryWriteHtml(writer, key, seo, model) == expected, "TryWriteHtml outcome");
+    writer.FlushAsync().AsTask().GetAwaiter().GetResult();
+    writer.Complete();
+    return Encoding.UTF8.GetString(stream.ToArray());
+}
+
+static string RenderUtf8(Root root, string key, SeoPageOptions seo, ReadOnlySpan<byte> model)
+{
+    using var stream = new MemoryStream();
+    var writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+    Assert(root.TryWriteHtmlUtf8(writer, key, seo, model), "TryWriteHtmlUtf8 outcome");
     writer.FlushAsync().AsTask().GetAwaiter().GetResult();
     writer.Complete();
     return Encoding.UTF8.GetString(stream.ToArray());

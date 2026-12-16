@@ -44,7 +44,44 @@ if find "$out/host" -maxdepth 1 -iname '*NUglify*.dll' | grep -q .; then
 fi
 # Prebuild the output wwwroot using the same built-in minifier.
 # Raw fallback is supported for NUglify-unsupported valid modern JS syntax.
+# Add a sufficiently large test stylesheet to the published fixture, so
+# compression verification does not depend on a tiny demo asset.
+python3 - "$out/host/wwwroot/Pages/Home/style.css" <<'PYTEST'
+import sys
+with open(sys.argv[1], "a") as f:
+    for i in range(300):
+        f.write(f"\n.compress-test-{i} {{margin: {i}px; color: #123456; padding: 10px;}}")
+PYTEST
 dotnet run --project Alga.wwwcore.AssetTool/Alga.wwwcore.AssetTool.csproj -c Release -- --wwwroot "$out/host/wwwroot"
+cat > "$out/verify-sidecars.py" <<'PYTEST'
+from pathlib import Path
+import gzip, shutil, subprocess, sys
+root=Path(sys.argv[1])
+files=list(root.rglob("style.*.min.css"))+list(root.rglob("style.*.raw.css"))
+assert files, "no generated CSS"
+source=max(files, key=lambda p:p.stat().st_size)
+original=source.read_bytes()
+gz=Path(str(source)+".gz")
+br=Path(str(source)+".br")
+assert gzip.decompress(gz.read_bytes())==original, "gzip roundtrip"
+assert 0<br.stat().st_size<len(original), "brotli sidecar"
+try:
+    import brotli
+except ImportError:
+    pass
+else:
+    assert brotli.decompress(br.read_bytes())==original, "brotli roundtrip"
+if shutil.which("zstd"):
+    zst=Path(str(source)+".zst")
+    assert subprocess.check_output(["zstd","-q","-d","-c","--",str(zst)])==original, "zstd roundtrip"
+    print("PASS: zstd/gzip sidecars roundtrip, Brotli sidecar verified.")
+else:
+    print("PASS: gzip roundtrip, Brotli sidecar verified; zstd CLI not installed.")
+PYTEST
+python3 "$out/verify-sidecars.py" "$out/host/wwwroot"
+# Delete only sidecars in the disposable test fixture: native Root startup
+# itself must recreate them, even when the bundles were prebuilt.
+find "$out/host/wwwroot" -type f \( -name '*.gz' -o -name '*.br' -o -name '*.zst' -o -name '*.alga-skip' \) -delete
 port="$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
@@ -91,5 +128,7 @@ for path in parser.assets:
         assert response.status == 200 and len(response.read()) > 0, path
 print('PASS: native executable, reflection-free JSON, HTML, page model and prebuilt static assets over HTTP.')
 PY
+python3 "$out/verify-sidecars.py" "$out/host/wwwroot"
+echo "PASS: Native AOT Root recreated missing compression sidecars at startup."
 if command -v node >/dev/null; then node Alga.wwwcore.Tests/check-app-js.mjs; fi
 echo "AOT verification passed. You may now pack with -p:AlgaVerifiedAot=true."

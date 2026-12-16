@@ -1,6 +1,6 @@
 # Third-party notices
 
-Alga.wwwcore 7.0.1 includes NUglify 1.24.1, a fork of Microsoft Ajax Minifier.
+Alga.wwwcore 7.1.0 includes NUglify 1.24.1, a fork of Microsoft Ajax Minifier.
 The original license and copyright notices accompany the vendored files in
 `ThirdParty/NUglify/LICENSE.txt`. The full Apache License 2.0 text is supplied
 in `ThirdParty/NUglify/APACHE-2.0.txt`. These files are also included in the

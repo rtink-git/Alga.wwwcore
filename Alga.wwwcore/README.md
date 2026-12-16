@@ -1,4 +1,4 @@
-# Alga.wwwcore 7.0.1
+# Alga.wwwcore 7.1.0
 
 A .NET 10 library for ASP.NET Core web applications: page and module discovery,
 SEO/JSON-LD HTML generation, versioned JS/CSS bundles, PWA manifest and
@@ -8,17 +8,18 @@ service-worker generation, Telegram Mini App helpers and AOT-friendly JSON.
 library from source; no separate minifier package or runtime DLL is required.
 Native AOT is configured on the executable. See the verification steps below.
 
-Version 7.0.1 introduces synchronized JS/CSS cache versions and safe stylesheet
-bundling. A nullable Yandex Market category ID is no longer dereferenced;
-missing category IDs are omitted.
+Version 7.1.0 retains the shared JavaScript/CSS page generation, improves
+stylesheet isolation and early resource discovery, adds a direct UTF-8 JSON
+path, and automatically precompresses versioned page assets at production
+Root initialization. See UPGRADE-7.0.md and RELEASE-7.1.0-RU.md.
 
 ## Installation
 
 ```bash
-dotnet add package Alga.wwwcore --version 7.0.1
+dotnet add package Alga.wwwcore --version 7.1.0
 ```
 
-The command assumes version 7.0.1 has been published to your configured feed.
+The command assumes version 7.1.0 has been published to your configured feed.
 For a local package, build/pack this source (see Release). No package has
 been automatically published by this source archive.
 
@@ -112,35 +113,31 @@ bundle is missing. Matching .min files from an earlier build are reused.
 If the minifier reports errors, the unminified content is stored as .raw
 with a diagnostic; it is not treated as successful minification.
 
-### Synchronized page assets (bundle format v3)
+### Coordinated page assets (bundle format v4)
 
 Production normally serves one combined JavaScript file and one combined CSS
-file per page, with the same SHA-256 version in both filenames. The version
-covers the ordered JS and CSS source files (including their paths and contents)
-and the minifier cache key. Changing either type, adding/removing a module or
-changing the module order generates a new pair only for affected pages. Existing
-matching bundles are reused; minification is not performed per HTTP request.
+file per page. The shared SHA-256 generation covers ordered JS and CSS
+source paths, contents and minifier cache key. Changes to either update both
+URLs together. Format v4 accounts for the changed CSS preparation algorithm;
+v3 bundles are replaced once and old assets remain available for existing tabs.
 
-CSS keeps the declared module order followed by page styles. Relative resource
-URLs in ordinary CSS, including fonts and image-set(), are rebased to the path
-under wwwroot; absolute URLs, data URLs and local fragments are left unchanged.
-Stylesheets that cannot safely be concatenated (e.g. @import, @namespace,
-@charset or unsupported escaped URL syntax) remain separate in their original
-directories, and adjacent compatible sheets are still combined in cascade order.
-Their filenames are derived from the same page version. Relative URL tokens
-stored in CSS custom properties may resolve at the consumer's location: such
-pages retain separate stylesheets to preserve directory semantics. Prefer
-wwwroot-relative or absolute URLs in custom properties, particularly for
-advanced token substitution and imported stylesheets.
+CSS preserves module order followed by page styles. Ordinary relative resource
+URLs are rebased to paths from wwwroot; absolute URLs, data URLs and local
+fragments are unchanged. Unsupported syntax and @import/@namespace/@charset
+remain isolated if necessary. Relative URL tokens in custom properties or
+uninspected imported variables can require all original stylesheet directories.
+Ordinary CSS variables no longer automatically cause whole-page isolation
+when a known at-rule requires isolation. Diagnostics explain the fallback.
 
-When an ordinary generated pair already exists, its matching filenames are
-reused before concatenation/rebasing. Source hashes are still checked.
+Matching files are reused before concatenation. Known built-in minifier errors
+are recorded using a non-sensitive marker and reused until their input/cache key
+changes; strict builds retry and reject failures. Custom minifiers still retry.
+Debug mode serves originals. No file scanning/minification occurs per request.
 
-Debug mode continues to serve original files. Changes to source assets are
-picked up on the next initialization or build; no per-request file watching is
-performed. Re-run AssetTool for strict prebuilt deployment. Old generated files
-are retained for browser/CDN caches and in-flight deployments. A JS-only change
-also versions the CSS, so the browser may download the unchanged CSS once.
+Early CSS preload and JS modulepreload are emitted immediately after the
+document meta, without changing actual stylesheet cascade or script execution.
+The small generated app bootstrap uses a content-versioned URL; the original
+app.js is retained for compatibility, and serviceworker.js stays unversioned.
 
 ```csharp
 using Alga.wwwcore.Helpers;
@@ -173,7 +170,7 @@ Already matching bundled assets can be reused in all modes. Strict prebuilt
 mode requires a matching asset and accepts explicitly prebuilt raw fallback.
 Use the tool's --strict option to reject parser errors during the build.
 
-## Prepare assets before deployment
+## Optional: prepare assets before deployment
 
 Use the built-in API:
 
@@ -188,9 +185,53 @@ Or the included source-only console tool (not a separate NuGet package):
 dotnet run --project Alga.wwwcore.AssetTool/Alga.wwwcore.AssetTool.csproj -c Release -- --wwwroot /path/to/wwwroot --scope MoonaShop --strict
 ```
 
-Deploy the sources, schemes and all prebuilt versioned assets; the runtime
-still generates its app.js, manifest and service worker where necessary.
-Use a writable wwwroot for this initialization.
+Deploy the sources, schemes and all generated versioned assets (including
+compression sidecars); the runtime still generates its app bootstrap, manifest
+and service worker. Use a writable wwwroot for this initialization.
+
+## Automatic production compression
+
+No new ClientSettings or build command is needed. During production Root
+initialization, after bundling and minification, the library automatically
+creates smaller .br/.gz sidecars and .zst if the official zstd CLI is available.
+Existing sidecars for the selected immutable bundle filenames are reused.
+The same pipeline is used by optional AssetTool prebuilds. Even strict prebuilt
+mode creates missing sidecars; debug mode neither bundles nor compresses.
+Files below 512 bytes and encodings no smaller than their source are skipped.
+Keep wwwroot writable at initialization, and persist generated assets between
+deployments/restarts if you want to reuse them.
+
+On Ubuntu (on the machine/container running the application):
+`sudo apt install zstd`. On macOS: `brew install zstd`.
+.NET 10 provides Brotli/Gzip; Zstandard uses the installed CLI at startup,
+not at request time. No extra NuGet dependency. If the CLI is absent, the
+library logs a warning and continues with Brotli/Gzip and original assets.
+Zstandard runs with one thread for I/O and compression, level 6. Shared
+module paths, existence checks and source hashes are cached within the
+initialization, not globally. The startup log reports bundling and compression
+elapsed time separately, with counts of created/reused/skipped sidecars.
+The application still needs a correctly configured HTTP server/proxy to serve
+these files.
+Caddy's `file_server { precompressed zstd br gzip }` can serve these sidecars
+when Caddy directly serves the public versioned static files from the same
+wwwroot. Reverse proxying alone does not automatically use them.
+See RELEASE-7.1.0-RU.md for deployment details, including the two-Caddy Docker setup.
+
+### Direct UTF-8 page models
+
+Existing WriteHtml/TryWriteHtml with string JSON still work. For high-traffic
+endpoints using source-generated JSON metadata:
+
+```csharp
+var json = JsonSerializer.SerializeToUtf8Bytes(model, MyJsonContext.Default.MyModel);
+root.TryWriteHtmlUtf8(context.Response.BodyWriter, path, seo, json);
+await context.Response.BodyWriter.FlushAsync(context.RequestAborted);
+```
+
+Use your own generated context/model. JsonBuilder.ToUtf8Json() also returns
+compact UTF-8. Pass valid JSON, never raw user-provided markup; literal '<' is
+escaped in both JSON paths. UTF-16 legacy input is transcoded in bounded
+chunks. Existing string and DOM APIs remain unchanged.
 
 ## Native AOT
 

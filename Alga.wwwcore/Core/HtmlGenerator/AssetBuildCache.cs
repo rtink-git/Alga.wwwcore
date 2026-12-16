@@ -19,6 +19,10 @@ internal sealed class AssetBuildCache
     }
 
     private readonly Dictionary<string, string> _sourceHashes = new(StringComparer.Ordinal);
+    // The same module is often used by dozens of pages. Check each source
+    // path and its existence once for the initialization snapshot.
+    private readonly Dictionary<string, string?> _resolvedSources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _sourceUrls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CssResourceRebaser.Result> _rebasedCss = new(StringComparer.Ordinal);
 
     internal CssResourceRebaser.Result RebaseCss(string root, string path)
@@ -27,6 +31,9 @@ internal sealed class AssetBuildCache
         {
             text = CssResourceRebaser.TryRebase(root, path, Read(path));
             _rebasedCss.Add(path, text);
+            if (text.Text is null)
+                Console.Error.WriteLine($"[Alga.wwwcore] CSS isolation: {Url(root, path)}: {text.Reason ?? "unsupported syntax"}" +
+                    (text.PreservePageDirectories ? " (preserve all original stylesheet directories)" : ""));
         }
         return text;
     }
@@ -40,7 +47,7 @@ internal sealed class AssetBuildCache
         var styles = Collect(root, key, model, modules, ".css", "style.css");
         // One version for the entire page (JS + CSS), shared by both filenames.
         // Paths and order matter because relative URLs and the cascade depend on them.
-        var identity = new StringBuilder("alga-page-v3|")
+        var identity = new StringBuilder("alga-page-v4|")
             .Append(_cacheKey.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .Append(':').Append(_cacheKey).Append('|');
         Append("js", scripts);
@@ -52,7 +59,11 @@ internal sealed class AssetBuildCache
             identity.Append(kind).Append(':').Append(paths.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('|');
             foreach (var path in paths)
             {
-                var url = Url(root, path);
+                if (!_sourceUrls.TryGetValue(path, out var url))
+                {
+                    url = Url(root, path);
+                    _sourceUrls.Add(path, url);
+                }
                 if (!_sourceHashes.TryGetValue(path, out var hash))
                 {
                     hash = Hash(Read(path));
@@ -94,7 +105,8 @@ internal sealed class AssetBuildCache
     }
 
     // A normal page's existing single bundle can be detected before joining or
-    // rewriting its sources. Raw output is reused only when no minifier is active.
+    // rewriting its sources. A known deterministic built-in minifier failure
+    // is recorded separately from intentional no-minification output.
     internal bool TryReuse(string folder, string stem, string extension, string hash, out string name)
     {
         name = $"{stem}.{hash}.min{extension}";
@@ -103,10 +115,11 @@ internal sealed class AssetBuildCache
             ReusedCount++;
             return true;
         }
-        if (_minifier is null)
+        if (_minifier is null || (_minifier is Minification.NUglifyAssetMinifier && !_failOnMinificationError))
         {
             name = $"{stem}.{hash}.raw{extension}";
-            if (File.Exists(Path.Combine(folder, name)))
+            var rawPath = Path.Combine(folder, name);
+            if (File.Exists(rawPath) && (_minifier is null || File.Exists(rawPath + ".alga-failed")))
             {
                 ReusedCount++;
                 return true;
@@ -117,8 +130,8 @@ internal sealed class AssetBuildCache
 
     internal string Build(string folder, string stem, string extension, string source, string generation, string? part = null)
     {
-        // Both ordinary bundles share the exact same hash. Exceptionally isolated
-        // CSS pieces have a unique derived hash, still tied to the page generation.
+        // Both page bundles share the generation. Split CSS pieces derive
+        // their identities from that same generation and their position.
         var hash = part is null ? generation : Hash(generation + "|" + part);
         if (TryReuse(folder, stem, extension, hash, out var existing)) return existing;
 
@@ -156,10 +169,12 @@ internal sealed class AssetBuildCache
             RawCount++;
         }
         else ReusedCount++;
+        if (_minifier is Minification.NUglifyAssetMinifier)
+            AtomicFile.WriteIfChanged(rawPath + ".alga-failed", "deterministic-minifier-error");
         return rawName;
     }
 
-    internal static List<string> Collect(string root, string key, SchemesGenerator.PageModel model,
+    private List<string> Collect(string root, string key, SchemesGenerator.PageModel model,
         IReadOnlyDictionary<string, HashSet<string>> modules, string extension, string pageFile)
     {
         var result = new List<string>();
@@ -176,8 +191,13 @@ internal sealed class AssetBuildCache
 
         void Add(string url)
         {
-            var path = SchemesGenerator.Builder.LocalPath(root, url);
-            if (seen.Add(path) && File.Exists(path)) result.Add(path);
+            if (!_resolvedSources.TryGetValue(url, out var path))
+            {
+                var local = SchemesGenerator.Builder.LocalPath(root, url);
+                path = File.Exists(local) ? local : null;
+                _resolvedSources.Add(url, path);
+            }
+            if (path is not null && seen.Add(path)) result.Add(path);
         }
     }
 

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO.Pipelines;
 
 namespace Alga.wwwcore.Core.HtmlGenerator.SeoMetaGenerator;
@@ -9,7 +8,7 @@ internal static class Builder
     {
         var w = new Utf8HtmlWriter(writer);
         var canonical = ResolveUrl(origin, spo.UrlCanonical ?? spo.Path);
-        var pageUrl = canonical ?? (spo.UrlCanonical is null ? null : ResolveUrl(origin, spo.Path));
+        var pageUrl = canonical ?? (spo.UrlCanonical is null ? null : ResolveUrl(origin, spo.Path)) ?? baseUrl;
         var imageUrl = ResolveUrl(origin, spo.Image?.Url);
 
         Meta(w, "robots"u8, spo.Robot);
@@ -42,7 +41,7 @@ internal static class Builder
         Icon(w, 192, spo.Icon192, "icon"u8);
 
         Meta(w, "og:type"u8, spo.TypeOg, true);
-        Meta(w, "og:url"u8, canonical ?? pageUrl ?? baseUrl, true);
+        Meta(w, "og:url"u8, pageUrl, true);
         Meta(w, "og:title"u8, spo.Title, true);
         Meta(w, "og:description"u8, spo.Description, true);
         Meta(w, "og:site_name"u8, appName, true);
@@ -51,7 +50,7 @@ internal static class Builder
             Meta(w, "og:locale"u8, locale.Replace('-', '_'), true);
 
         if (spo.ItemPrice.HasValue)
-            Meta(w, "product:price:amount"u8, spo.ItemPrice.Value.ToString(CultureInfo.InvariantCulture), true);
+            NumericProperty(w, "product:price:amount"u8, spo.ItemPrice.Value);
         Meta(w, "product:price:currency"u8, spo.ItemCurrency, true);
         Meta(w, "product:availability"u8, spo.ItemAvailability, true);
 
@@ -60,12 +59,12 @@ internal static class Builder
             Meta(w, "og:image"u8, imageUrl, true);
             Meta(w, "og:image:type"u8, spo.Image.EncodingFormat, true);
             Meta(w, "og:image:alt"u8, spo.Title, true);
-            if (spo.Image.Width > 0) Meta(w, "og:image:width"u8, spo.Image.Width.Value.ToString(CultureInfo.InvariantCulture), true);
-            if (spo.Image.Height > 0) Meta(w, "og:image:height"u8, spo.Image.Height.Value.ToString(CultureInfo.InvariantCulture), true);
+            if (spo.Image.Width > 0) NumericProperty(w, "og:image:width"u8, spo.Image.Width.Value);
+            if (spo.Image.Height > 0) NumericProperty(w, "og:image:height"u8, spo.Image.Height.Value);
         }
 
         Meta(w, "twitter:card"u8, imageUrl is null ? "summary" : "summary_large_image");
-        Meta(w, "twitter:url"u8, canonical ?? pageUrl ?? baseUrl);
+        Meta(w, "twitter:url"u8, pageUrl);
         Meta(w, "twitter:title"u8, spo.Title);
         Meta(w, "twitter:description"u8, spo.Description);
         Meta(w, "twitter:site"u8, twitterSite);
@@ -104,6 +103,24 @@ internal static class Builder
         w.Write("\">"u8);
     }
 
+    private static void NumericProperty(Utf8HtmlWriter w, ReadOnlySpan<byte> name, int value)
+    {
+        w.Write("<meta property=\""u8);
+        w.Write(name);
+        w.Write("\" content=\""u8);
+        w.Invariant(value);
+        w.Write("\">"u8);
+    }
+
+    private static void NumericProperty(Utf8HtmlWriter w, ReadOnlySpan<byte> name, decimal value)
+    {
+        w.Write("<meta property=\""u8);
+        w.Write(name);
+        w.Write("\" content=\""u8);
+        w.Invariant(value);
+        w.Write("\">"u8);
+    }
+
     private static void Icon(Utf8HtmlWriter w, int size, ImageDto? icon, ReadOnlySpan<byte> rel)
     {
         if (string.IsNullOrWhiteSpace(icon?.Url)) return;
@@ -112,7 +129,12 @@ internal static class Builder
         w.Write("\" href=\""u8);
         w.Html(icon.Url);
         w.Write("\" sizes=\""u8);
-        w.Write(size switch { 32 => "32x32", 180 => "180x180", _ => "192x192" });
+        switch (size)
+        {
+            case 32: w.Write("32x32"u8); break;
+            case 180: w.Write("180x180"u8); break;
+            default: w.Write("192x192"u8); break;
+        }
         w.Write("\""u8);
         if (!string.IsNullOrWhiteSpace(icon.EncodingFormat))
         {

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
 
     <PackageId>Alga.wwwcore</PackageId>
-    <Version>7.0.1</Version>
+    <Version>7.1.0</Version>
     <Author>rtink.git@gmail.com</Author>
     <Product>wwwcore</Product>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -39,6 +39,7 @@
     </None>
     <None Update="UPGRADE-6.1.md" Pack="true" PackagePath="" />
     <None Update="UPGRADE-7.0.md" Pack="true" PackagePath="" />
+    <None Update="RELEASE-7.1.0-RU.md" Pack="true" PackagePath="" />
   </ItemGroup>
 
 </Project>

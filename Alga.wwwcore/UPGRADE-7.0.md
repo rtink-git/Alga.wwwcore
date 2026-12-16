@@ -1,8 +1,8 @@
-# Alga.wwwcore 7.0.1 — Native AOT, embedded NUglify and synchronized assets
+# Alga.wwwcore 7.1.0 — Native AOT and coordinated cached assets
 
 ## What changed
 
-7.0.1 builds on 7.0.0 (based on the optimized 6.1.0 runtime) and adds synchronized JS/CSS bundles (format v3). The Root(ClientSettings, bool), WriteHtml and TryWriteHtml entry points are preserved. The core targets net10.0 and has no external NuGet dependency. NUglify 1.24.1 sources compile directly into the core. No optional adapter package is needed. Alga.wwwcore.AssetTool is a source-only build-time executable which calls the public AssetCompiler API.
+7.1.0 builds on 7.0.1 and introduces a shared page fingerprint (format v4), early resource hints, UTF-8 JSON output and automatic startup compression. The Root(ClientSettings, bool), WriteHtml and TryWriteHtml entry points are preserved. The core targets net10.0 and has no external NuGet dependency. NUglify 1.24.1 sources compile directly into the core. No optional adapter package is needed. Alga.wwwcore.AssetTool is a source-only build-time executable which calls the public AssetCompiler API.
 
 The upstream release targets .NET 10 with IsAotCompatible enabled; our relocated source and embedded resources must still be verified by the supplied AOT regression runner. Source-generated metadata replaces JSON reflection, including Telegram DTO parsing. JsonBuilder writes directly to Utf8JsonWriter and supports explicit JsonTypeInfo for custom DTOs. JavaScript literals use JsonEncodedText with the default safe encoder.
 
@@ -20,7 +20,7 @@ dotnet run --project Alga.wwwcore.AssetTool/Alga.wwwcore.AssetTool.csproj -c Rel
 
 Use --strict to fail the build if NUglify reports any minification error instead of emitting a raw fallback. Production deployment must include source files, scheme.json files and all generated versioned bundles. The runtime validates source fingerprints to prevent stale bundles and still scans current schemes. AssetTool does not write the app's manifest or app.js/serviceworker.js; those remain the responsibility of Root, and the production wwwroot must be writable when they need updating.
 
-The filename pattern remains script.<64 hex>.min.js, style.<64 hex>.min.css or .raw.js/.raw.css. The fingerprint format is now bundle-v3: the same SHA-256 page version covers ordered JS and CSS sources, paths, and the explicit minifier cache key shared by build tool and runtime. Ordinary JS and CSS bundles share the exact same version. CSS references are rebased when safely possible; syntax that cannot be merged safely remains isolated in its original directory with a version derived from the page version. Existing bundle-v2 and 6.1.0 assets have different names and will be rebuilt once; old files are not deleted. Run AssetTool again before strict prebuilt deployment.
+The filename pattern remains script.<64 hex>.min.js, style.<64 hex>.min.css or .raw.js/.raw.css. Bundle-v4 keeps the shared generation from the ordered JS and CSS source hashes. A change in either resource updates both filenames together. Existing v3 bundles are replaced once, and old files remain. Run AssetTool again only if using strict prebuilt deployment. Normal production Root initialization automatically creates smaller .br/.gz sidecars and .zst when the zstd CLI is installed; existing sidecars are reused. See README.md and RELEASE-7.1.0-RU.md.
 
 ### 2. Configure the AOT application
 
@@ -142,7 +142,7 @@ After the verification completes successfully (including no unresolved trimming/
 dotnet pack Alga.wwwcore/wwwcore.csproj -c Release -p:AlgaVerifiedAot=true
 ```
 
-No NuGet package is automatically published by this archive. Test AOT vs JIT with the included benchmark and then perform application-level load tests. The benchmark uses the built-in minifier on the first startup and reuses existing assets thereafter. Compare like-for-like workloads; changed minifier versions and settings affect cold-start timings. For a like-for-like startup test, prebuild both trees separately and run with unchanged generated files. Also compare actual HTTP p50/p95, CPU and process RSS on the same target host.
+No NuGet package is automatically published by this archive. Test AOT vs JIT with the included benchmark and then perform application-level load tests. The benchmark uses 12 synthetic pages sharing modules, the built-in minifier and precompression on first startup, and reuses existing assets thereafter. It reports sidecar size and a one-page change separately. Compare like-for-like workloads; changed minifier versions and settings affect cold-start timings. For a like-for-like startup test, prebuild both trees separately and run with unchanged generated files. Also compare actual HTTP p50/p95, CPU and process RSS on the same target host.
 
 To measure the same HTML microbenchmark under Native AOT (same machine, source, configuration and prebuilt state):
 
@@ -152,4 +152,4 @@ dotnet publish Alga.wwwcore.Benchmarks/Alga.wwwcore.Benchmarks.csproj -c Release
 /tmp/alga-bench-native/Alga.wwwcore.Benchmarks
 ```
 
-The microbenchmark measures the library, not MoonaShopApi's database, image/CDN, compression, payment or API workloads. Treat the native smoke app and full user application as separate verification targets.
+The microbenchmark measures library startup (including static precompression) and in-memory HTML generation, not MoonaShopApi's database, image/CDN, HTTP compression, payment or API workloads. Treat the native smoke app and full user application as separate verification targets.

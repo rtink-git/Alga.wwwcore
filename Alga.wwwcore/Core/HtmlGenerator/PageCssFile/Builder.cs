@@ -29,11 +29,15 @@ public class Builder
         var pending = false;
         // If a custom property contains a relative URL, consumers in other
         // stylesheets may resolve it against their own original locations.
-        var preserveDirectories = inputs.Styles.Any(file =>
-            cache.RebaseCss(req.DirectoryPath, file).PreservePageDirectories);
-        foreach (var file in inputs.Styles)
+        var analyses = inputs.Styles.Select(file => cache.RebaseCss(req.DirectoryPath, file)).ToArray();
+        var preserveDirectories = analyses.Any(a => a.PreservePageDirectories) ||
+            (analyses.Any(a => a.HasImport) && analyses.Any(a => a.UsesVariables));
+        if (preserveDirectories && !analyses.Any(a => a.PreservePageDirectories))
+            Console.Error.WriteLine($"[Alga.wwwcore] CSS isolation: {req.Key}: @import with variable consumers; preserving original directories");
+        for (var i = 0; i < inputs.Styles.Count; i++)
         {
-            var rebased = preserveDirectories ? null : cache.RebaseCss(req.DirectoryPath, file).Text;
+            var file = inputs.Styles[i];
+            var rebased = preserveDirectories ? null : analyses[i].Text;
             if (rebased is not null)
             {
                 sb.Append(rebased).Append('\n');

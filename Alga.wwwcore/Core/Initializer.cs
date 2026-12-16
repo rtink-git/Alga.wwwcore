@@ -44,28 +44,6 @@ public class Initializer : IInitializer
         var scopedPath = SchemesGenerator.Builder.LocalPath(wwwrootPath, scope);
         var scopePrefix = scope.Length == 0 ? "" : "/" + scope;
 
-        var reqBaseMetaGenerator = new HtmlGenerator.BaseMetaGenerator.Req
-        {
-            IsDebug = IsDebug,
-            Version = version,
-            BingSiteVerification = _clientOptions.BingSiteVerification,
-            GoogleAnalyticsCode = _clientOptions.GoogleAnalyticsCode,
-            GoogleFontsUrl = _clientOptions.GoogleFontsUrl,
-            GoogleSiteVerification = _clientOptions.GoogleSiteVerification,
-            GoogleTagmanagerCode = _clientOptions.GoogleTagmanagerCode,
-            PreconnectUrls = _clientOptions.PreconnectUrls,
-            ThemeColor = _clientOptions.ThemeColor,
-            UseMessagePack = _clientOptions.UseMessagePack,
-            UseTelegram = _clientOptions.UseTelegram,
-            YandexMetrikaCode = _clientOptions.YandexMetrikaCode,
-            YandexVerificationCode = _clientOptions.YandexVerificationCode,
-            ScopeSegment = scope
-        };
-
-        var baseMeta = new HtmlGenerator.BaseMetaGenerator.Builder();
-        BaseMetaHeadHtml = baseMeta.Do(reqBaseMetaGenerator);
-        BaseBodyStartHtml = baseMeta.DoBodyStart(reqBaseMetaGenerator).ToString();
-
         var reqSchemesGenerator = new SchemesGenerator.Req
         {
             IsDebug = IsDebug,
@@ -80,6 +58,7 @@ public class Initializer : IInitializer
         Pages = schemesGeneratorDone.Pages.ToFrozenDictionary();
         PagesModules = schemesGeneratorDone.PagesModules.ToFrozenDictionary();
 
+        string? appScriptUrl = null;
         if (!IsDebug)
         {
             var reqManifestJson = new FileGenerators.ManifestJson.Req
@@ -108,8 +87,7 @@ public class Initializer : IInitializer
                 BackgroundColor = _clientOptions.BackgroundColor
             };
 
-            new FileGenerators.AppJs.Builder()
-                .Do(reqAppJs);
+            appScriptUrl = scopePrefix + "/" + new FileGenerators.AppJs.Builder().Do(reqAppJs);
 
             var reqServiceworkerJs = new FileGenerators.ServiceworkerJs.Req
             {
@@ -127,9 +105,39 @@ public class Initializer : IInitializer
             if (minifier is null && _clientOptions.MinifyAssets && !_clientOptions.RequirePrebuiltAssets)
                 minifier = Minification.NUglifyAssetMinifier.Instance;
 
-            AssetCompiler.PreparePages(wwwrootPath, scope, version, Pages, PagesModules,
+            var assetReport = AssetCompiler.PreparePages(wwwrootPath, scope, version, Pages, PagesModules,
                 minifier, _clientOptions.AssetMinifierCacheKey,
-                _clientOptions.RequirePrebuiltAssets, failOnMinificationError: false);
+                _clientOptions.RequirePrebuiltAssets, failOnMinificationError: false,
+                files: new HashSet<string>(StringComparer.Ordinal)
+                {
+                    SchemesGenerator.Builder.LocalPath(wwwrootPath, appScriptUrl!)
+                });
+            var compression = assetReport.Compression;
+            Console.WriteLine($"[Alga.wwwcore] Pages: {assetReport.Pages}; minified: {assetReport.Minified}; reused: {assetReport.Reused}; raw: {assetReport.Raw}; bundling: {assetReport.BundleElapsed.TotalMilliseconds:F1} ms; compression: {assetReport.CompressionElapsed.TotalMilliseconds:F1} ms; sidecars: {compression.Created} created, {compression.Reused} reused, {compression.Skipped} skipped, {compression.Unavailable} unavailable, {compression.Errors} errors.");
         }
+
+        var reqBaseMetaGenerator = new HtmlGenerator.BaseMetaGenerator.Req
+        {
+            IsDebug = IsDebug,
+            Version = version,
+            BingSiteVerification = _clientOptions.BingSiteVerification,
+            GoogleAnalyticsCode = _clientOptions.GoogleAnalyticsCode,
+            GoogleFontsUrl = _clientOptions.GoogleFontsUrl,
+            GoogleSiteVerification = _clientOptions.GoogleSiteVerification,
+            GoogleTagmanagerCode = _clientOptions.GoogleTagmanagerCode,
+            PreconnectUrls = _clientOptions.PreconnectUrls,
+            ThemeColor = _clientOptions.ThemeColor,
+            UseMessagePack = _clientOptions.UseMessagePack,
+            UseTelegram = _clientOptions.UseTelegram,
+            YandexMetrikaCode = _clientOptions.YandexMetrikaCode,
+            YandexVerificationCode = _clientOptions.YandexVerificationCode,
+            ScopeSegment = scope,
+            AppScriptUrl = appScriptUrl
+        };
+
+        var baseMeta = new HtmlGenerator.BaseMetaGenerator.Builder();
+        BaseMetaHeadHtml = baseMeta.Do(reqBaseMetaGenerator);
+        BaseBodyStartHtml = baseMeta.DoBodyStart(reqBaseMetaGenerator).ToString();
+
     }
 }
