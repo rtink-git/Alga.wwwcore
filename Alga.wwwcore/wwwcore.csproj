@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <PackageId>Alga.wwwcore</PackageId>
+    <Version>7.0.0</Version>
+    <Author>rtink.git@gmail.com</Author>
+    <Product>wwwcore</Product>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>MIT AND BSD-2-Clause AND Apache-2.0</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/rtink-git/Alga.wwwcore</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+
+    <!-- PublishAot belongs to the executable, not this library.
+         Run the AOT smoke tests before setting IsAotCompatible=true for release. -->
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL3050;IL3000;IL2104;IL3053</WarningsAsErrors>
+    <IsAotCompatible Condition="'$(AlgaVerifiedAot)' == 'true'">true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Explicit base names must match the vendored ResourceManager designers. -->
+    <EmbeddedResource Update="ThirdParty/NUglify/Source/CommonStrings.resx" LogicalName="AlgaVendored.NUglify.CommonStrings.resources" />
+    <EmbeddedResource Update="ThirdParty/NUglify/Source/Css/CssStrings.resx" LogicalName="AlgaVendored.NUglify.Css.CssStrings.resources" />
+    <EmbeddedResource Update="ThirdParty/NUglify/Source/JavaScript/JScript.resx" LogicalName="AlgaVendored.NUglify.JavaScript.JScript.resources" />
+    <None Update="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Update="ThirdParty/NUglify/LICENSE.txt;ThirdParty/NUglify/APACHE-2.0.txt;ThirdParty/NUglify/UPSTREAM.md"
+          Pack="true" PackagePath="ThirdParty/NUglify/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="">
+        <Link>README.md</Link>
+    </None>
+    <None Update="UPGRADE-6.1.md" Pack="true" PackagePath="" />
+    <None Update="UPGRADE-7.0.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+</Project>
